@@ -20,6 +20,7 @@ files.
 | `cable-reads.json` | First read-only session: `8F 80 D4 D3 D0` |
 | `cable-vendor-writes.json` | The vendor web configurator (ammaster.angrymiao.com) changing one setting at a time and restoring it, recorded with a passive WebHID logger |
 | `dongle-reads.json` | The same configurator reading through the 2.4 GHz receiver |
+| `openmouse-hardware-test-wired.json` | OpenMouse's hardware test on the cable (Download log) |
 
 The manual gives 50 to 30000 DPI, eight default stages and 125 to 8000 Hz
 polling. The reads agree.
@@ -149,7 +150,7 @@ USB cable, mouse SoC firmware 1.1.1, OpenMouse local build:
 | Rate 1000 → 8000 → 1000 Hz, debounce 10 → 5 → 10 ms, standby 30 s → 1 min → 30 s | each write equals the vendor app's write; read-back correct |
 | Motion sync, mouse light colour and on/off | only the expected bytes changed; read-back correct |
 | Blast Mode | `62 01` / `62 00` sent as the vendor app sends them; no read-back (see above) |
-| OpenMouse hardware test | 12 OK, 0 failed, 2 skipped (receiver link on the cable; too little movement for polling sampling). The flash round-trip wrote 800 DPI, 2000 Hz and Low lift-off, read each back and restored it |
+| OpenMouse hardware test (`openmouse-hardware-test-wired.json`) | pass: 13 checks OK, the receiver-link check skipped on the cable. Polling sampling averaged 854 Hz (peak 1000 Hz) at 1000 Hz. The flash round-trip wrote 800 DPI, 2000 Hz and Low lift-off, read each back and restored it |
 
 2.4 GHz receiver (firmware 1.0.7 / 1.0.8 / 1.0.5), OpenMouse local build:
 
