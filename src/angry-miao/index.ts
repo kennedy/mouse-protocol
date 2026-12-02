@@ -1,0 +1,189 @@
+/**
+ * Angry Miao Infinity mouse (model AM30). It speaks the GearHub-V5 block
+ * protocol, re-exported below, with OPTIONPARAM0 conventions and receiver
+ * commands of its own. The Angry Miao driver (`src/drivers/angry-miao/`)
+ * applies them to this brand's product ids only.
+ *
+ * Sources: replies read over the USB cable and the vendor configurator
+ * (ammaster.angrymiao.com, model page am30). See
+ * docs/angry-miao-infinity.md.
+ */
+import type { GearHubProfile, GearHubTransport } from "../gearhub/index.js";
+
+export * from "../gearhub/index.js";
+
+/** OPTIONPARAM0 debounce bytes for the 2.4 GHz and Bluetooth links. */
+export const AM30_OPT0_DEBOUNCE_24G = 61;
+export const AM30_OPT0_DEBOUNCE_BT = 62;
+/** Ripple control on is byte 12 = 1 (captured from the vendor app). */
+export const AM30_OPT0_FLAG_RIPPLE = 1 << 0;
+/** Motion sync, 1 = on. */
+export const AM30_OPT0_MOTION_SYNC = 63;
+/** Mouse light: on/off switch and two RGB slots, which the vendor panel sets to one colour. */
+export const AM30_OPT0_LIGHT_COLOR = 54;
+export const AM30_OPT0_LIGHT_COLOR_2 = 57;
+export const AM30_OPT0_LIGHT = 60;
+/** LE16 standby value meaning "never". */
+export const AM30_SLEEP_NEVER = 0xffff;
+
+/** Standby stops in seconds, 0 = never (the vendor presets). */
+export const AM30_SLEEP_OPTIONS: readonly number[] = [0, 15, 30, 60, 600, 1800, 3600];
+
+/** The vendor app's one debounce slider, by gear index (30..0 ms). */
+export const AM30_DEBOUNCE_GEARS_MS: readonly number[] = [30, 25, 20, 15, 10, 5, 0];
+
+const LOW_RATE_DEBOUNCE = [10, 8, 6, 4, 3, 2, 0] as const;
+
+/** USB and 2.4 GHz raw debounce by gear, per report rate. Bluetooth always uses the 1000 Hz list. */
+export const AM30_DEBOUNCE_RAW: Readonly<Record<number, readonly number[]>> = {
+  125: LOW_RATE_DEBOUNCE,
+  250: LOW_RATE_DEBOUNCE,
+  500: LOW_RATE_DEBOUNCE,
+  1000: LOW_RATE_DEBOUNCE,
+  2000: [20, 16, 12, 8, 4, 2, 0],
+  4000: [39, 31, 23, 15, 7, 3, 0],
+  8000: [79, 63, 47, 31, 15, 7, 0],
+};
+
+function debounceRawList(rateHz: number | undefined): readonly number[] {
+  return (rateHz !== undefined && AM30_DEBOUNCE_RAW[rateHz]) || LOW_RATE_DEBOUNCE;
+}
+
+/** Gear index for a raw USB debounce byte: exact match, else the nearest. */
+export function am30DebounceGear(rateHz: number | undefined, raw: number): number {
+  const list = debounceRawList(rateHz);
+  const exact = list.indexOf(raw);
+  if (exact >= 0) return exact;
+  const nearest = Math.min(...list.map((value) => Math.abs(value - raw)));
+  return list.findIndex((value) => Math.abs(value - raw) === nearest);
+}
+
+/** Raw bytes for one gear at a report rate: USB, 2.4 GHz and Bluetooth. */
+export function am30DebounceRaw(
+  rateHz: number | undefined,
+  gear: number,
+): { usb: number; rf: number; bt: number } {
+  const list = debounceRawList(rateHz);
+  return { usb: list[gear], rf: list[gear], bt: LOW_RATE_DEBOUNCE[gear] };
+}
+
+/** Battery read: byte 1 = charge state, byte 2 = percent valid, byte 3 = percent. */
+export const AM30_GET_BATTERY = 0xd6;
+/** Blast Mode (sensor at its top frame rate): read byte 1, write `62 <0|1>`. */
+export const AM30_GET_BLAST_MODE = 0xe2;
+export const AM30_SET_BLAST_MODE = 0x62;
+
+export type Am30ChargeState = "Discharging" | "Charging" | "Full" | "Unknown";
+
+/** Byte 1 is 0 on battery, 1 charging, 2 full, as the vendor app reads it. */
+export function am30DecodeBattery(reply: Uint8Array): { percent: number | null; state: Am30ChargeState } {
+  const percent = reply[2] !== 0 && reply[3] <= 100 ? reply[3] : null;
+  const state = (["Discharging", "Charging", "Full"] as const)[reply[1]] ?? "Unknown";
+  return { percent, state };
+}
+
+/**
+ * Receiver light, sent to the receiver itself (never relayed). Read `88` /
+ * write `08`: effect, speed, brightness, colour option, R, G, B. Read `87` /
+ * write `07`: on/off.
+ */
+export const AM30_RECEIVER_GET_LIGHT = 0x88;
+export const AM30_RECEIVER_SET_LIGHT = 0x08;
+export const AM30_RECEIVER_GET_LIGHT_SWITCH = 0x87;
+export const AM30_RECEIVER_SET_LIGHT_SWITCH = 0x07;
+/** Effects 1..8: always on, breathing, neon, light wave, marquee, ring, buffer, chase. */
+export const AM30_RECEIVER_EFFECT_COUNT = 8;
+export const AM30_RECEIVER_SPEEDS: readonly number[] = [1, 2, 3, 4, 5];
+export const AM30_RECEIVER_BRIGHTNESS: readonly number[] = [0, 25, 50, 75, 100];
+/** Colour option 7 = custom RGB; 0..6 pick these presets. */
+const RECEIVER_CUSTOM_COLOR = 7;
+const RECEIVER_PRESETS = ["#ff0000", "#ff8800", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#8800ff"];
+
+export interface Am30ReceiverLight {
+  enabled: boolean;
+  /** 1..8, see `AM30_RECEIVER_EFFECT_COUNT`. */
+  effect: number;
+  /** The vendor slider, 1..5; the wire stores 4..0. */
+  speed: number;
+  /** Percent in 25 % steps; the wire stores 0..4. */
+  brightness: number;
+  color: string;
+}
+
+const hex = (bytes: ArrayLike<number>) =>
+  `#${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+
+export function am30DecodeReceiverLight(light: Uint8Array, power: Uint8Array): Am30ReceiverLight {
+  return {
+    enabled: power[1] === 1,
+    effect: Math.max(1, Math.min(AM30_RECEIVER_EFFECT_COUNT, light[1])),
+    speed: 5 - Math.min(4, light[2]),
+    brightness: Math.min(4, light[3]) * 25,
+    color: RECEIVER_PRESETS[light[4]] ?? hex(light.subarray(5, 8)),
+  };
+}
+
+/** The 64-byte `08` write. Its checksum is in byte 8, after the seven fields. */
+export function am30EncodeReceiverLight(light: Omit<Am30ReceiverLight, "enabled">): Uint8Array {
+  const { effect, speed, brightness, color } = light;
+  if (!Number.isInteger(effect) || effect < 1 || effect > AM30_RECEIVER_EFFECT_COUNT) {
+    throw new Error(`Receiver light effect must be 1..${AM30_RECEIVER_EFFECT_COUNT}.`);
+  }
+  if (!AM30_RECEIVER_SPEEDS.includes(speed)) throw new Error("Receiver light speed must be 1..5.");
+  if (!AM30_RECEIVER_BRIGHTNESS.includes(brightness)) throw new Error("Receiver light brightness must be 0..100 in 25 % steps.");
+  const match = /^#?([0-9a-f]{6})$/i.exec(color);
+  if (!match) throw new Error(`Invalid receiver light colour: ${color}.`);
+  const rgb = parseInt(match[1], 16);
+  // The vendor app writes speed 0 for always on.
+  const fields = [
+    AM30_RECEIVER_SET_LIGHT, effect, effect === 1 ? 0 : 5 - speed, brightness / 25,
+    RECEIVER_CUSTOM_COLOR, (rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff,
+  ];
+  const out = new Uint8Array(64);
+  out.set(fields);
+  out[8] = (255 - (fields.reduce((sum, b) => sum + b, 0) & 0xff)) & 0xff;
+  return out;
+}
+
+/** A GearHub-V5 profile for an Angry Miao mouse. */
+export interface AngryMiaoProfile extends GearHubProfile {
+  brand: "Angry Miao";
+}
+
+/**
+ * Device id 2222 (0x08AE) and firmware bytes 0x0318 were read over the USB
+ * cable (0x3151:0x402A). PAW3950 and 50-30000 DPI are from the retail listing
+ * and the AM30 manual; the top stage reads back 30000.
+ */
+export const ANGRY_MIAO_INFINITY_PROFILE: AngryMiaoProfile = {
+  deviceId: 2222,
+  brand: "Angry Miao",
+  model: "Infinity",
+  sensor: "PixArt PAW3950",
+  maxPollingHz: 8000,
+  minDpi: 50,
+  maxDpi: 30000,
+  dpiStep: 50,
+  // Slot 3 is Forward and slot 4 is Back on this mouse. Slot 5 reads DPI Loop,
+  // but the mouse has no DPI button, so it is not offered.
+  buttons: [
+    { name: "Left", slot: 0 },
+    { name: "Right", slot: 1 },
+    { name: "Middle", slot: 2 },
+    { name: "Back", slot: 4 },
+    { name: "Forward", slot: 3 },
+  ],
+};
+
+export const ANGRY_MIAO_PROFILES: ReadonlyMap<number, AngryMiaoProfile> = new Map([
+  [ANGRY_MIAO_INFINITY_PROFILE.deviceId, ANGRY_MIAO_INFINITY_PROFILE],
+]);
+
+/**
+ * Transport by product id. The receiver relay matches GearHub's, plus the
+ * vendor app's `F6 05` and `FE 40` before every command.
+ */
+export const ANGRY_MIAO_PRODUCTS: ReadonlyMap<number, GearHubTransport> = new Map([
+  [0x402a, { transport: "direct" }],
+  [0x5007, { transport: "dongle", relayLength: 0x40 }],
+]);

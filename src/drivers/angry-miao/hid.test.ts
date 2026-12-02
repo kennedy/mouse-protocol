@@ -1,0 +1,316 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  CMD,
+  OPT0_DEBOUNCE,
+  OPT0_FLAGS,
+  OPT0_REPORT_RATE,
+  OPT0_SLEEP_24G,
+} from "@openmouse/protocol/gearhub";
+import {
+  AM30_OPT0_DEBOUNCE_24G as OPT0_DEBOUNCE_24G,
+  AM30_OPT0_DEBOUNCE_BT as OPT0_DEBOUNCE_BT,
+} from "@openmouse/protocol/angry-miao";
+import { FantechHidClient } from "../fantech/hid.ts";
+import { GearHubHidClient } from "../gearhub/hid.ts";
+import { AngryMiaoHidClient } from "./hid.ts";
+
+const WIRED = { vendorId: 0x3151, productId: 0x402a };
+const RECEIVER = { vendorId: 0x3151, productId: 0x5007 };
+const capture = (name: string) =>
+  JSON.parse(readFileSync(new URL(`../../../captures/angry-miao-infinity/${name}`, import.meta.url), "utf8"));
+
+/**
+ * The cable answers each checksummed command directly. The receiver answers
+ * F7 and its own light commands itself, and hands back a mouse reply only
+ * after the relayed command and FC.
+ */
+function fakeDevice(options: {
+  ids: { vendorId: number; productId: number };
+  replies?: Record<number, number[]>;
+  receiverReplies?: Record<number, number[]>;
+}) {
+  const usbVersion = new Array(64).fill(0);
+  usbVersion.splice(0, 3, CMD.GET_USB_VERSION, 2222 & 0xff, 2222 >> 8);
+  const replies: Record<number, number[]> = { [CMD.GET_USB_VERSION]: usbVersion, ...options.replies };
+  const wired = options.ids.productId === WIRED.productId;
+  const sent: Uint8Array[] = [];
+  const report = (bytes: number[] | null) => {
+    const out = new Uint8Array(64);
+    if (bytes) out.set(bytes.slice(0, 64));
+    return out;
+  };
+  // Ready to read, receiver battery 0x64, mouse online, ready to send.
+  const status = report([1, 0, 0x64, 1, 0, 1]);
+  let pending: number[] | null = null;
+  let last = status;
+  const device = {
+    ...options.ids,
+    productName: "AM INFINITY MOUSE",
+    opened: true,
+    collections: [{ usagePage: 0xffff, usage: 0x02, children: [] }],
+    open: async () => {},
+    close: async () => {},
+    sendFeatureReport: async (_id: number, data: Uint8Array) => {
+      sent.push(new Uint8Array(data));
+      const head = data[0];
+      if (head === 0xf7) last = status;
+      else if (head === 0xf6 || head === 0xfe) { /* relay prelude */ }
+      else if (head === 0xfc) last = report(pending);
+      else if (options.receiverReplies?.[head]) last = report(options.receiverReplies[head]);
+      else {
+        pending = replies[head] ?? null;
+        if (wired) last = report(pending);
+      }
+    },
+    receiveFeatureReport: async () => new DataView(last.buffer.slice(0)),
+  };
+  return { device: device as unknown as HIDDevice, sent };
+}
+
+describe("AngryMiaoHidClient", () => {
+  it("claims the cable and receiver product ids, which GearHub and Fantech leave alone", () => {
+    for (const ids of [WIRED, RECEIVER]) {
+      const { device } = fakeDevice({ ids });
+      assert.equal(AngryMiaoHidClient.isSupported(device), true);
+      assert.equal(GearHubHidClient.isSupported(device), false);
+      assert.equal(FantechHidClient.isSupported(device), false);
+    }
+    assert.equal(AngryMiaoHidClient.isSupported(fakeDevice({ ids: { vendorId: 0x3151, productId: 0x402d } }).device), false);
+    assert.equal(new AngryMiaoHidClient(fakeDevice({ ids: WIRED }).device).transport, "direct");
+    assert.equal(new AngryMiaoHidClient(fakeDevice({ ids: RECEIVER }).device).transport, "dongle");
+  });
+
+  it("identifies the Infinity by cable from captured replies", async () => {
+    const reads = capture("cable-reads.json");
+    // The two identity captures are truncated to 16 bytes; pad them to a full report.
+    const bytes = (key: string) => [...Buffer.from(reads.replies[key], "hex"), ...new Array(64).fill(0)].slice(0, 64);
+    const { device, sent } = fakeDevice({ ids: WIRED, replies: {
+      [CMD.GET_USB_VERSION]: bytes("usbVersion"),
+      [CMD.GET_FIRMWARE]: bytes("firmware"),
+      [CMD.GET_DPI]: bytes("dpi"),
+      [CMD.GET_OPTIONPARAM0]: bytes("option0"),
+      [CMD.GET_KEYMATRIX]: bytes("keyMatrix"),
+      // Battery read on the cable: full at 100 %.
+      [0xd6]: [0xd6, 0x02, 0x01, 0x64, 0, 0, 0, 0x29],
+      // Blast Mode read on the cable: off.
+      [0xe2]: [0xe2, 0, 0, 0, 0, 0, 0, 0x1d],
+    } });
+    const client = new AngryMiaoHidClient(device);
+    assert.equal(await client.getDeviceId(), 2222);
+
+    const status = await client.readStatus();
+    assert.equal(status.brand, "Angry Miao");
+    assert.equal(status.name, "Angry Miao Infinity");
+    assert.equal(status.batteryPercent, 100);
+    assert.equal(status.batteryState, "Full");
+    assert.deepEqual(status.dpiStages, [400, 800, 1200, 1600, 3200, 6400, 10000, 30000]);
+    assert.equal(status.activeDpiStage, 3);
+    assert.equal(status.pollingRateHz, 1000);
+    // Raw USB debounce 3 at 1000 Hz is gear 4, which the vendor slider labels 10 ms.
+    assert.equal(status.debounceMs, 10);
+    assert.equal(status.sleepTimeout, 30);
+    assert.equal(status.rippleControl, false);
+    assert.equal(status.angleSnapping, false);
+    assert.equal(status.motionSync, false);
+    assert.equal(status.turboMode, false, "Blast Mode");
+    assert.deepEqual([status.lighting?.mode, status.lighting?.color], ["Off", "#ffffff"]);
+    assert.equal(status.lightingZones, undefined, "no receiver light on the cable");
+    assert.equal(status.ui?.hideAdvancedLighting, true, "the light shows once, in the Lighting tab");
+    assert.equal(status.liftOffDistance, "Medium", "PAW3950 index 1 is the middle stop");
+    assert.equal(status.connectionDetail, "USB");
+    assert.deepEqual(status.firmware, ["v3.24", "PixArt PAW3950"]);
+    assert.equal(status.supportedPollingRates.at(-1), 8000);
+    assert.deepEqual(client.getDebounceOptions(), [0, 5, 10, 15, 20, 25, 30]);
+    assert.equal(client.getDebounceMaxMs(), 30);
+    assert.deepEqual(client.getSleepOptions(), [0, 15, 30, 60, 600, 1800, 3600]);
+    assert.equal(client.getDpiOptions().at(-1), 30000);
+    assert.equal(sent.some((report) => [0xf6, 0xf7, 0xfc].includes(report[0])), false, "cable skips the receiver relay");
+    // Slot 3 holds Forward and slot 4 holds Back; slot 5 reads DPI Loop, but the mouse has no DPI button.
+    assert.deepEqual(status.buttonMappings, {
+      Left: "Left Click", Right: "Right Click", Middle: "Middle Click", Back: "Back", Forward: "Forward",
+    });
+    assert.deepEqual(status.fixedButtons, ["Left"]);
+
+    await client.setButtonMapping("Back", "Middle Click");
+    assert.equal(sent.filter((report) => report[0] === CMD.SET_KEYMATRIX).at(-1)![2], 4, "Back is slot 4");
+    await client.setButtonMapping("Left", "Right Click");
+    const left = sent.filter((report) => report[0] === CMD.SET_KEYMATRIX).at(-1)!;
+    assert.deepEqual([left[2], ...left.slice(8, 12)], [0, 1, 0, 0xf0, 0], "Left is always written as Left Click");
+    await assert.rejects(client.setButtonMapping("DPI", "DPI Loop"), /Unknown button/);
+
+    assert.equal(await client.setTurboMode(true), true);
+    // Captured from the vendor app: Blast Mode on is 62 01 ... 9C.
+    assert.deepEqual([...sent.filter((report) => report[0] === 0x62).at(-1)!.subarray(0, 8)], [0x62, 1, 0, 0, 0, 0, 0, 0x9c]);
+    assert.equal((await client.readStatus()).turboMode, true, "the written value wins over E2, which reads 0 on SoC 1.1.1");
+  });
+
+  it("derives writes from the captured cable settings", async () => {
+    const reads = capture("cable-reads.json");
+    const bytes = (key: string) => [...Buffer.from(reads.replies[key], "hex"), ...new Array(64).fill(0)].slice(0, 64);
+    const option0 = bytes("option0");
+    const { device, sent } = fakeDevice({ ids: WIRED, replies: {
+      [CMD.GET_DPI]: bytes("dpi"),
+      [CMD.GET_OPTIONPARAM0]: option0,
+      [CMD.GET_KEYMATRIX]: bytes("keyMatrix"),
+    } });
+    const client = new AngryMiaoHidClient(device);
+    await client.readStatus();
+    const lastWrite = () => sent.filter((report) => report[0] === CMD.SET_OPTIONPARAM0).at(-1)!;
+    const changed = (write: Uint8Array) => [...write.keys()].filter((i) => i >= 8 && write[i] !== option0[i]);
+
+    // Captured: 1000 -> 8000 Hz kept the 10 ms stop as USB 15, 2.4G 15, Bluetooth 3.
+    await client.setPollingRate(8000);
+    let write = lastWrite();
+    assert.equal(write[7], 0xac);
+    assert.deepEqual(
+      [write[OPT0_REPORT_RATE], write[OPT0_DEBOUNCE], write[OPT0_DEBOUNCE_24G], write[OPT0_DEBOUNCE_BT]],
+      [0x81, 15, 15, 3],
+    );
+    assert.deepEqual(changed(write), [OPT0_REPORT_RATE, OPT0_DEBOUNCE, OPT0_DEBOUNCE_24G, OPT0_DEBOUNCE_BT]);
+    assert.deepEqual([write[17], write[18]], [0, 0], "bytes 17/18 stay as read");
+
+    // 5 ms is gear 5: raw 2 at 1000 Hz on every link.
+    assert.equal(await client.setDebounceTime(5), 5);
+    write = lastWrite();
+    assert.deepEqual([write[OPT0_DEBOUNCE], write[OPT0_DEBOUNCE_24G], write[OPT0_DEBOUNCE_BT]], [2, 2, 2]);
+    assert.deepEqual(changed(write), [OPT0_DEBOUNCE, OPT0_DEBOUNCE_24G, OPT0_DEBOUNCE_BT]);
+    assert.equal(await client.setDebounceTime(7), 5, "snaps to the nearest slider stop");
+
+    await client.setSleepTimeout(0);
+    assert.deepEqual([...lastWrite().subarray(40, 48)], [0x58, 0x02, 0, 0, 0xff, 0xff, 0, 0], "never is 0xFFFF on the cable's (2.4 GHz) timer only");
+
+    await client.setRippleControl(true);
+    assert.equal(lastWrite()[OPT0_FLAGS], 1);
+
+    await client.setMotionSync(true);
+    assert.deepEqual(changed(lastWrite()), [63]);
+    assert.equal(lastWrite()[63], 1);
+
+    // The vendor's lighting panel writes one colour into both RGB slots.
+    await client.setLighting({ mode: "Static", color: "#d0021b" });
+    write = lastWrite();
+    assert.deepEqual([...write.subarray(54, 61)], [0xd0, 0x02, 0x1b, 0xd0, 0x02, 0x1b, 1]);
+    assert.deepEqual(changed(write), [54, 55, 56, 57, 58, 59, 60]);
+    await client.setLighting({ mode: "Off", color: "#d0021b" });
+    assert.deepEqual(changed(lastWrite()), [], "off keeps the colours; baseline is off");
+    await assert.rejects(client.setLighting({ zone: "Receiver", mode: "Static", color: "#ffffff" }), /receiver/);
+
+    // Captured from the vendor app: 1600 -> 3200 DPI (stage 3 -> 4) and back.
+    const lastDpiWrite = () => sent.filter((report) => report[0] === CMD.SET_DPI).at(-1)!;
+    await client.setActiveDpiStage(4);
+    assert.deepEqual([...lastDpiWrite().subarray(0, 8)], [0x54, 0x00, 0x04, 0x08, 0x00, 0x00, 0x00, 0x9f]);
+    assert.deepEqual([...lastDpiWrite().subarray(8)], bytes("dpi").slice(8), "stage table and colours are kept");
+  });
+
+  it("sends the same writes as the vendor app, byte for byte", async () => {
+    const vendor = capture("cable-vendor-writes.json");
+    const bytes = (hex: string) => [...Buffer.from(hex, "hex")];
+    const write = (change: string) => bytes(vendor.writes.find((w: { change: string }) => w.change === change).hex);
+    // The device answers with the block it holds, so after each write, read back what was written.
+    const option0 = bytes(vendor.reads.option0);
+    const hold = (block: number[]) => option0.splice(0, 64, CMD.GET_OPTIONPARAM0, ...block.slice(1, 7), 0x2c, ...block.slice(8));
+    const { device, sent } = fakeDevice({ ids: WIRED, replies: {
+      [CMD.GET_DPI]: bytes(vendor.reads.dpi),
+      [CMD.GET_OPTIONPARAM0]: option0,
+      [CMD.GET_KEYMATRIX]: bytes(vendor.reads.keyMatrix),
+    } });
+    const client = new AngryMiaoHidClient(device);
+    await client.readStatus();
+    const steps: Array<[string, () => Promise<unknown>]> = [
+      ["polling rate 1000 -> 8000 Hz", () => client.setPollingRate(8000)],
+      ["polling rate 8000 -> 1000 Hz", () => client.setPollingRate(1000)],
+      ["debounce 10 -> 5 ms", () => client.setDebounceTime(5)],
+      ["debounce 5 -> 10 ms", () => client.setDebounceTime(10)],
+      ["2.4 GHz standby 30 s -> never", () => client.setSleepTimeout(0)],
+      ["2.4 GHz standby never -> 30 s", () => client.setSleepTimeout(30)],
+      ["ripple control off -> on", () => client.setRippleControl(true)],
+      ["ripple control on -> off", () => client.setRippleControl(false)],
+      ["DPI stage 8 colour #ffffff -> #d0021b", () => client.setDpiStageColor(7, "#d0021b")],
+      ["DPI stage 8 colour #d0021b -> #ffffff", () => client.setDpiStageColor(7, "#ffffff")],
+      ["button Back -> Middle click", () => client.setButtonMapping("Back", "Middle Click")],
+      ["button Middle click -> Back", () => client.setButtonMapping("Back", "Back")],
+    ];
+    for (const [change, run] of steps) {
+      await run();
+      const last = [...sent.at(-1)!];
+      assert.deepEqual(last, write(change), change);
+      if (last[0] === CMD.SET_OPTIONPARAM0) hold(last);
+    }
+  });
+
+  it("reads never-sleep and an off-table debounce byte", async () => {
+    const reads = capture("cable-reads.json");
+    const option0 = [...Buffer.from(reads.replies.option0, "hex")];
+    option0[OPT0_SLEEP_24G] = 0xff;
+    option0[OPT0_SLEEP_24G + 1] = 0xff;
+    option0[OPT0_REPORT_RATE] = 0x81;
+    option0[OPT0_DEBOUNCE] = 16;
+    const { device } = fakeDevice({ ids: WIRED, replies: {
+      [CMD.GET_DPI]: [...Buffer.from(reads.replies.dpi, "hex")],
+      [CMD.GET_OPTIONPARAM0]: option0,
+    } });
+    const status = await new AngryMiaoHidClient(device).readStatus();
+    assert.equal(status.sleepTimeout, 0);
+    assert.equal(status.pollingRateHz, 8000);
+    assert.equal(status.debounceMs, 10, "raw 16 at 8000 Hz is nearest to 15, the 10 ms stop");
+  });
+
+  it("relays through the receiver the way the vendor app does", async () => {
+    const dongle = capture("dongle-reads.json");
+    const bytes = (hex: string) => [...Buffer.from(hex, "hex")];
+    const { device, sent } = fakeDevice({
+      ids: RECEIVER,
+      // Receiver light from the tab capture: neon, slowest, full brightness, white, on.
+      receiverReplies: {
+        0x88: [0x88, 0x03, 0x04, 0x04, 0x08, 0xff, 0xff, 0xff],
+        0x87: [0x87, 0x01, 0, 0, 0, 0, 0, 0x78],
+      },
+      replies: {
+        [CMD.GET_OPTIONPARAM0]: bytes(dongle.relayed.option0),
+        [CMD.GET_DPI]: bytes(dongle.relayed.dpi),
+        [CMD.GET_KEYMATRIX]: bytes(dongle.relayed.keyMatrix),
+        [0xd6]: bytes(dongle.relayed.battery),
+        [0xe2]: bytes(dongle.relayed.fpsMode),
+      },
+    });
+    const client = new AngryMiaoHidClient(device);
+    const status = await client.readStatus();
+    assert.equal(status.name, "Angry Miao Infinity");
+    assert.equal(status.connectionDetail, "2.4 GHz");
+    assert.deepEqual(status.dpiStages, [400, 800, 1200, 1600, 3200, 6400, 10000, 30000]);
+    assert.equal(status.debounceMs, 10);
+    assert.equal(status.batteryPercent, 100, "mouse battery comes from D6, not the receiver status byte");
+    assert.equal(status.batteryState, "Discharging");
+    const [mouse, receiver] = status.lightingZones ?? [];
+    assert.equal(mouse?.zone, "Mouse");
+    assert.equal(status.ui?.separateLightingZones, true, "mouse and receiver lights get their own cards");
+    assert.deepEqual(
+      [receiver?.zone, receiver?.mode, receiver?.speed, receiver?.brightness, receiver?.color],
+      ["Receiver", "Neon", 1, 100, "#ffffff"],
+    );
+    const lightReadAt = sent.findIndex((report) => report[0] === 0x88);
+    assert.notEqual(sent[lightReadAt - 1][0], 0xfe, "receiver commands skip the relay");
+
+    // Captured order: F6 05, F7 until ready, FE 40, the command, F7 until a reply is ready, FC.
+    const heads = sent.map((report) => report[0]);
+    const dpiAt = heads.indexOf(CMD.GET_DPI);
+    assert.deepEqual(heads.slice(0, dpiAt).filter((head) => head !== 0xf7).slice(-2), [0xf6, 0xfe]);
+    assert.deepEqual([...sent[heads.lastIndexOf(0xfe, dpiAt)].subarray(0, 2)], [0xfe, 0x40]);
+    assert.equal(heads.slice(dpiAt + 1).find((head) => head !== 0xf7), 0xfc);
+
+    const beforeWrite = sent.length;
+    await client.setMotionSync(true);
+    const writeHeads = sent.slice(beforeWrite).map((report) => report[0]).filter((head) => head !== 0xf7);
+    assert.deepEqual(writeHeads.slice(-3), [0xf6, 0xfe, CMD.SET_OPTIONPARAM0], "writes get the same prelude");
+
+    const beforeLight = sent.length;
+    await client.setLighting({ zone: "Receiver", mode: "Breathing single", color: "#d0021b", speed: 3, brightness: 50 });
+    const lightWrites = sent.slice(beforeLight).filter((report) => report[0] === 0x08 || report[0] === 0x07);
+    assert.deepEqual([...lightWrites[0].subarray(0, 9)], [0x08, 2, 2, 2, 7, 0xd0, 0x02, 0x1b, 0xfd]);
+    assert.deepEqual([...lightWrites[1].subarray(0, 8)], [0x07, 1, 0, 0, 0, 0, 0, 0xf7]);
+    await client.setLighting({ zone: "Receiver", mode: "Off", color: null });
+    assert.deepEqual([...sent.at(-3)!.subarray(0, 2)], [0x07, 0], "off only flips the switch");
+  });
+});

@@ -76,6 +76,7 @@ export const DONGLE_CMD = {
   SELECT_TARGET: 0xf6,
   GET_STATUS: 0xf7,
   NOTICE_READ: 0xfc,
+  SET_LENGTH: 0xfe,
 } as const;
 
 export const TARGET_MOUSE = 0x05;
@@ -233,6 +234,8 @@ export interface GearHubTransport {
   transport: "dongle" | "direct" | "bluetooth";
   /** Polling ceiling this link imposes regardless of the sensor. */
   wiredPollingCeilingHz?: number;
+  /** Receivers that need the target re-selected and the reply length (0xFE) sent before every relayed command. */
+  relayLength?: number;
 }
 
 /**
@@ -259,7 +262,7 @@ export const GEARHUB_PRODUCTS: ReadonlyMap<number, GearHubTransport> = new Map([
  */
 export interface GearHubProfile {
   deviceId: number;
-  brand: "Lingbao" | "Attack Shark" | "GearHub" | "AJAZZ";
+  brand: "Lingbao" | "Attack Shark" | "GearHub" | "AJAZZ" | "Angry Miao";
   model: string;
   sensor: string;
   maxPollingHz: number;

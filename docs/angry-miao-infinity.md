@@ -1,0 +1,168 @@
+# Angry Miao Infinity
+
+The Angry Miao Infinity (model AM30, sold as "AM Infinity") speaks the
+GearHub-V5 protocol. `AngryMiaoHidClient` (`src/drivers/angry-miao/hid.ts`)
+extends the GearHub driver, claims only Angry Miao's product ids, and applies
+the brand's settings layout from `src/angry-miao/`. GET_USB_VERSION device id
+**2222** (`0x08AE`) names the model. No other GearHub model changes.
+
+## Evidence
+
+Windows 11, PixArt PAW3950. Mouse firmware: USB `0x0101` and SoC `0x0318`,
+which the vendor app shows as 1.0.3 and 1.1.1 (OpenMouse formats `0x0318` as
+v3.24). Receiver firmware: USB 1.0.7, RF 1.0.8, LED 1.0.5. Each capture in
+`captures/angry-miao-infinity/` records these versions. The captures hold full
+64-byte reports only. They contain no HID paths, serial numbers or vendor
+files.
+
+| File | Content |
+| --- | --- |
+| `cable-reads.json` | First read-only session: `8F 80 D4 D3 D0` |
+| `cable-vendor-writes.json` | The vendor web configurator (ammaster.angrymiao.com) changing one setting at a time and restoring it, recorded with a passive WebHID logger |
+| `dongle-reads.json` | The same configurator reading through the 2.4 GHz receiver |
+
+The manual gives 50 to 30000 DPI, eight default stages and 125 to 8000 Hz
+polling. The reads agree.
+
+## Transports
+
+| Connection | VID:PID | Control collection | Status |
+| --- | --- | --- | --- |
+| USB cable | 3151:402A | FFFF:0002, unnumbered 64-byte feature | claimed |
+| 2.4 GHz receiver | 3151:5007 | FFFF:0002, unnumbered 64-byte feature | claimed |
+| Bluetooth | unknown | unknown | **not claimed** |
+
+Before this change, 0x402A matched only the Fantech driver, and OpenMouse
+reported "Fantech command 144 was not answered (all-zero response)". The
+Fantech matcher now also rejects Angry Miao's product ids.
+
+Through the receiver the vendor app uses the GearHub relay (`F6 05`, poll
+`F7`, command, poll `F7`, `FC`) with `F6 05` and `FE 40` before every command.
+The receiver's catalog entry sets `relayLength: 0x40`, a GearHub transport
+option that turns that on; other GearHub receivers are unchanged. Relayed replies equal the cable reads
+byte for byte. `F7` byte 2 is the receiver's battery; the mouse battery is
+`D6` byte 3.
+
+## Settings and model-specific layout
+
+- DPI: 50 to 30000 in 50 DPI steps, 8 stages with colours, active stage. The
+  stage count is fixed in OpenMouse.
+- Polling: 125 to 8000 Hz, with the GearHub rate codes.
+- Debounce is one slider with stops 30, 25, 20, 15, 10, 5 and 0 ms. The raw
+  byte for a stop depends on the rate:
+
+  | Rate | Raw value for 30, 25, 20, 15, 10, 5, 0 ms |
+  | --- | --- |
+  | 125 to 1000 Hz | 10, 8, 6, 4, 3, 2, 0 |
+  | 2000 Hz | 20, 16, 12, 8, 4, 2, 0 |
+  | 4000 Hz | 39, 31, 23, 15, 7, 3, 0 |
+  | 8000 Hz | 79, 63, 47, 31, 15, 7, 0 |
+
+  A write sets USB (byte 10) and 2.4 GHz (byte 61) from the rate's list, and
+  Bluetooth (byte 62) from the 125 to 1000 Hz list. A rate change keeps the
+  stop. A raw value outside the list shows as the nearest stop.
+- Standby: 16-bit little-endian seconds, 2.4 GHz at bytes 44-45 and Bluetooth
+  at bytes 40-41. `0xFFFF` means never. Presets: 15 s, 30 s, 1 min, 10 min,
+  30 min, 1 h, never. A write changes only the current link's timer, as the
+  vendor app does.
+- Ripple control is byte 12 = 1 (GearHub uses bit 2). Angle snapping is byte
+  53. Lift-off Low, Medium and High are 0, 1 and 2 in byte 52.
+- Settings writes keep bytes 17 and 18 as read. GearHub's writer sets them to
+  255 and 8.
+- Buttons: Left, Right, Middle, Back (slot 4) and Forward (slot 3). Slot 5
+  reads DPI Loop, but the mouse has no DPI button, so it is not offered.
+  Left is locked to Left Click, as in the vendor app.
+- Battery: read `D6`. Byte 1 is 0 on battery, 1 charging, 2 full; byte 2
+  marks the percent valid; byte 3 is the percent.
+- Motion sync: byte 63, 1 = on.
+- Blast Mode (sensor at its top frame rate): read `E2` byte 1, write
+  `62 <0|1>`. On SoC firmware 1.1.1 `E2` read 0 even right after `62 01`, so
+  the driver keeps the last written value, as the vendor app does. OpenMouse
+  shows it as Turbo mode.
+- Mouse light: byte 60 on/off, RGB at 54-56 and 57-59. The vendor panel has
+  one colour and writes it to both.
+- Receiver light (receiver only, sent to the receiver without the relay):
+  `87`/`07` on/off; `88`/`08` effect, speed, brightness, colour. The `08`
+  write is `08 effect speed brightness 07 R G B checksum`, with the checksum
+  in byte 8. Effects 1-8: always on, breathing, neon, light wave, marquee,
+  ring, buffer, chase. Speed 1-5 is stored as 4-0; brightness 0-100 % as 0-4.
+  Colour option 7 is custom RGB; 0-6 are presets.
+
+## Feature parity with the vendor app
+
+Rows follow the vendor app's tabs. Status:
+
+- **Done (hardware)**: in OpenMouse and verified on the mouse.
+- **Done (tests)**: in OpenMouse; bytes checked against a capture, not yet sent from OpenMouse.
+- **Captured**: the vendor app's bytes are known (capture or app code); not in OpenMouse yet.
+- **Needs capture**: record the vendor app doing it first (passive WebHID logger, one change at a time, then restore).
+- **Not planned**.
+
+Commands are the request byte; writes have no reply and are verified with the matching read.
+
+| Feature | Status | Commands and layout | Next step |
+| --- | --- | --- | --- |
+| USB cable | Done (hardware) | 3151:402A, direct | — |
+| 2.4 GHz receiver | Done (hardware) | 3151:5007, relay with `F6 05` + `FE 40` per command | — |
+| Bluetooth | Needs capture | unknown PID and collection | Pair over Bluetooth, record the VID:PID and HID collections, then capture the vendor app |
+| Buttons: mouse, DPI and disabled actions | Done (hardware) | `D0` read; `50 <profile> <slot>` + 4-byte action. Back is slot 4, Forward slot 3 | — |
+| Left locked to Left Click | Done (tests) | driver rule, as in the vendor app | — |
+| Restore defaults (key mapping) | Captured | rewrite each slot with the factory action | Publish `defaultButtonMappings` so OpenMouse shows its restore button |
+| Wheel up / down | Captured | slots 14 / 15: `01 00 F5 01` / `01 00 F5 FF` | Add "Wheel Up" / "Wheel Down" buttons and actions to the Angry Miao profile |
+| Keyboard keys and combinations | Captured (one key on hardware) | `00 <usage> 00 00`; one modifier `00 00 <mod> <key>`; two `00 <mod1> <mod2> <key>` | Needs a key picker in OpenMouse's remap card |
+| Media keys | Captured (app code) | `03 00 <usage> 00` (E9 vol+, EA vol-, E2 mute, CD play/pause) | Add actions; test one on hardware |
+| Auto-click | Captured (app code) | `0B <key> <interval ms> <repeat>` | Add with a small form; test on hardware |
+| Macros | Needs capture | action `09 <mode> <index> 00`; storage via `16`, offsets `57` / `D7` | Capture creating, saving and deleting one macro |
+| DPI stage values, colours, active stage | Done (hardware) | `D4` read / `54` write, whole table | — |
+| DPI stage count (1-8) | Captured | `D4` byte 3; the active stage clamps to count-1 | Turn on the stage editor's count control and write byte 3 |
+| DPI quick switch | Captured | `63 <0\|1>`, then the app rewrites `54` unchanged; read `E3` byte 1 | Add a switch; check whether `E3` reflects the write (`E2` does not) |
+| Polling rate 125-8000 Hz | Done (hardware) | `D3` byte 9 | — |
+| Debounce | Done (hardware) | `D3` bytes 10, 61, 62 (table above) | — |
+| Lift-off distance | Done (hardware) | `D3` byte 52 | — |
+| Motion sync | Done (hardware) | `D3` byte 63 | — |
+| Angle snapping, ripple control | Done (tests) | `D3` bytes 53, 12 | Toggle each once from OpenMouse and read back |
+| Blast Mode | Done (tests) | `62 <0\|1>`; `E2` does not reflect it on SoC 1.1.1 | — |
+| Standby, current link, presets | Done (hardware) | `D3` 44-45 (2.4 GHz) or 40-41 (Bluetooth) | — |
+| Standby, other link and custom values | Captured | same bytes; custom 15-65535 s | Needs a second sleep control and free entry in OpenMouse |
+| Sensor rotation (-90 to 90°) | Captured | `65 <signed angle>`; read `E5` byte 1 | Add an angle control; check `E5` read-back |
+| Mouse light | Done (hardware) | `D3` byte 60, RGB 54-59 | — |
+| Receiver light | Done (hardware) | `87`/`07`, `88`/`08` (above) | — |
+| Mouse battery and charge state | Done (hardware) | `D6` bytes 1-3 | — |
+| Receiver battery | Captured | `F7` byte 2 percent, byte 3 probably charging | Show as a receiver battery once byte 3 is confirmed |
+| Onboard profiles (2) | Captured | `05 <profile> <count>`, confirm with `85` byte 1, then the app sends `62 00` and re-reads | Add OpenMouse's profile switcher; re-read `D3`/`D4`/`D0` after a switch |
+| Receiver pairing | Needs capture | — | Capture the app's pairing flow on the receiver |
+| Clear Bluetooth pairings | Captured (app code) | `61` | Only with Bluetooth support |
+| Import / export configuration | Not planned | app file format, not a device command | — |
+| Firmware version check | Not planned | needs the vendor's version server | — |
+| Factory reset, firmware upgrade | Not planned | `02`, bootloader commands | — |
+
+## Hardware verification results
+
+USB cable, mouse SoC firmware 1.1.1, OpenMouse local build:
+
+| Check | Result |
+| --- | --- |
+| Identity, DPI table, rate, debounce, lift-off, corrections, sleep, buttons, battery, firmware | read and shown correctly |
+| DPI stage 8 colour, changed and restored | each write equals the vendor app's write; read-back correct |
+| Lift-off Medium → Low → Medium | only byte 52 changed; read-back correct |
+| Back → Middle click → Back | each write equals the vendor app's write; read-back correct |
+| Rate 1000 → 8000 → 1000 Hz, debounce 10 → 5 → 10 ms, standby 30 s → 1 min → 30 s | each write equals the vendor app's write; read-back correct |
+| Motion sync, mouse light colour and on/off | only the expected bytes changed; read-back correct |
+| Blast Mode | `62 01` / `62 00` sent as the vendor app sends them; no read-back (see above) |
+| OpenMouse hardware test | 12 OK, 0 failed, 2 skipped (receiver link on the cable; too little movement for polling sampling). The flash round-trip wrote 800 DPI, 2000 Hz and Low lift-off, read each back and restored it |
+
+2.4 GHz receiver (firmware 1.0.7 / 1.0.8 / 1.0.5), OpenMouse local build:
+
+| Check | Result |
+| --- | --- |
+| Every tab | read and shown correctly through the relay, in the vendor app's order |
+| Receiver light effect, brightness, on/off, changed and restored | read-back correct; final `88` reply equals the first |
+
+Sensor output, lift-off height and the delivered polling rate were not
+measured.
+
+## Automated verification
+
+Run `npm run check`. The tests decode the captured replies, send each captured
+change through the driver and compare all 64 bytes with the vendor app's write,
+and check that the other GearHub models keep their behaviour.
