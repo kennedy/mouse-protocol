@@ -136,7 +136,7 @@ describe("AngryMiaoHidClient", () => {
     assert.equal(status.ui?.hideAdvancedLighting, true, "the light shows once, in the Lighting tab");
     assert.equal(status.liftOffDistance, "Medium", "PAW3950 index 1 is the middle stop");
     assert.equal(status.connectionDetail, "USB");
-    assert.deepEqual(status.firmware, ["SoC 0x0318", "USB 0x0101", "PixArt PAW3950"], "raw codes, not the shared driver's v3.24");
+    assert.deepEqual(status.firmware, ["Mouse SoC 0x0318", "Mouse USB 0x0101", "PixArt PAW3950"], "raw codes, not the shared driver's v3.24");
     assert.equal(status.supportedPollingRates.at(-1), 8000);
     assert.deepEqual(client.getDebounceOptions(), [0, 5, 10, 15, 20, 25, 30]);
     assert.equal(client.getDebounceMaxMs(), 30);
@@ -524,7 +524,7 @@ describe("AngryMiaoHidClient", () => {
     const client = new AngryMiaoHidClient(device);
     const status = await client.readStatus();
     assert.deepEqual(status.firmware, [
-      "SoC 0x0318", "Receiver USB 0x0008", "Receiver RF 0xf0", "Receiver LED 0x0109", "PixArt PAW3950",
+      "Mouse SoC 0x0318", "Receiver USB 0x0008", "Receiver RF 0xf0", "Receiver LED 0x0109", "PixArt PAW3950",
     ]);
     assert.equal(sent.some((report) => report[0] === AM30_GET_USB_VERSION), false, "AD is a cable read");
     const before = sent.length;

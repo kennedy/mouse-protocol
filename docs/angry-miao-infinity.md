@@ -16,7 +16,7 @@ are Angry Miao's, and writes only after `8F` returns device id **2222**
 
 Windows 11, PixArt PAW3950. Mouse firmware: USB `0x0101` and SoC `0x0318`,
 which the vendor app shows as 1.0.3 and 1.1.1 (package 1.6). OpenMouse shows
-the raw codes (`SoC 0x0318 · USB 0x0101`): the vendor's names come from a
+the raw codes (`Mouse SoC 0x0318 · Mouse USB 0x0101`): the vendor's names come from a
 table on its server. Receiver firmware: USB 1.0.7, RF 1.0.8, LED 1.0.5. Each capture in
 `captures/angry-miao-infinity/` records these versions. The captures hold full
 64-byte reports only. They contain no HID paths, serial numbers or vendor

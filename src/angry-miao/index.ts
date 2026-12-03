@@ -155,8 +155,8 @@ const hexCode = (code: number) => `0x${code.toString(16).padStart(4, "0")}`;
  */
 export function am30FirmwareLabels(usbCode: number | null, socCode: number | null): string[] {
   return [
-    ...(socCode === null ? [] : [`SoC ${hexCode(socCode)}`]),
-    ...(usbCode === null ? [] : [`USB ${hexCode(usbCode)}`]),
+    ...(socCode === null ? [] : [`Mouse SoC ${hexCode(socCode)}`]),
+    ...(usbCode === null ? [] : [`Mouse USB ${hexCode(usbCode)}`]),
   ];
 }
 
