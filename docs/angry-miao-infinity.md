@@ -115,14 +115,14 @@ Commands are the request byte; writes have no reply and are verified with the ma
 | Bluetooth | Needs capture | unknown PID and collection | Pair over Bluetooth, record the VID:PID and HID collections, then capture the vendor app |
 | Buttons: mouse, DPI and disabled actions | Done (hardware) | `D0` read; `50 <profile> <slot>` + 4-byte action. Back is slot 4, Forward slot 3 | — |
 | Left locked to Left Click | Done (tests) | driver rule, as in the vendor app | — |
-| Restore defaults (key mapping) | Done (tests) | rewrite each slot that differs with the factory action | Test on hardware |
-| Wheel up / down | Done (tests) | slots 14 / 15: `01 00 F5 01` / `01 00 F5 FF` | Test on hardware |
+| Restore defaults (key mapping) | Done (hardware) | rewrite each slot that differs with the factory action | — |
+| Wheel up / down | Done (hardware) | slots 14 / 15: `01 00 F5 01` / `01 00 F5 FF` | — |
 | Keyboard keys and combinations | Captured (one key on hardware) | `00 <usage> 00 00`; one modifier `00 00 <mod> <key>`; two `00 <mod1> <mod2> <key>` | Needs a key picker in OpenMouse's remap card |
-| Media keys | Done (tests) | `03 00 <usage> 00` (E9 vol+, EA vol-, E2 mute, CD play/pause) | Test one on hardware |
+| Media keys | Done (hardware) | `03 00 <usage> 00` (E9 vol+, EA vol-, E2 mute, CD play/pause) | Volume Up read back; the others are not sent yet |
 | Auto-click | Captured (app code) | `0B <key> <interval ms> <repeat>` | Add with a small form; test on hardware |
 | Macros | Needs capture | action `09 <mode> <index> 00`; storage via `16`, offsets `57` / `D7` | Capture creating, saving and deleting one macro |
 | DPI stage values, colours, active stage | Done (hardware) | `D4` read / `54` write, whole table | — |
-| DPI stage count (1-8) | Done (tests) | `D4` byte 3; the active stage clamps to count-1 | Test on hardware; check that stages past the count read back unchanged |
+| DPI stage count (1-8) | Done (hardware) | `D4` byte 3; the active stage clamps to count-1 | — |
 | DPI quick switch | Captured | `63 <0\|1>`, then the app rewrites `54` unchanged; read `E3` byte 1 | Add a switch; check whether `E3` reflects the write (`E2` does not) |
 | Polling rate 125-8000 Hz | Done (hardware) | `D3` byte 9 | — |
 | Debounce | Done (hardware) | `D3` bytes 10, 61, 62 (table above) | — |
@@ -165,6 +165,11 @@ USB cable, mouse SoC firmware 1.1.1, OpenMouse local build:
 | --- | --- |
 | Every tab | read and shown correctly through the relay, in the vendor app's order |
 | Receiver light effect, brightness, on/off, changed and restored | read-back correct; final `88` reply equals the first |
+| Scroll Down → Disabled → restore defaults (macOS) | `50 00 0F` with `00 00 00 00`, then only slot 15 rewritten with `01 00 F5 FF`; final `D0` equals the first |
+| Back → Volume Up → Back (macOS) | `50 00 04` with `03 00 E9 00` read back at offset 16; the restore write equals the vendor app's |
+| DPI stage count 8 → 4 → 8 (macOS) | `54 00 03 04` read back with stages 5-8 unchanged; the final `D4` equals the first |
+
+A second app polling the receiver at the same time crosses relayed replies. Cutting one off mid-relay left `F7` byte 5 at 0 (not ready to send) until the receiver was unplugged.
 
 Sensor output, lift-off height and the delivered polling rate were not
 measured.
