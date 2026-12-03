@@ -1,16 +1,82 @@
 /**
- * Angry Miao Infinity .100 mouse (model AM30). It speaks the Yichip (VID 0x3151) block
- * protocol, re-exported below, with OPTIONPARAM0 conventions and receiver
- * commands of its own. The Angry Miao driver (`src/drivers/angry-miao/`)
- * applies them to this brand's product ids only.
+ * Angry Miao Infinity .100 mouse (model AM30) on the Yichip (VID 0x3151) block
+ * protocol. This codec owns everything the Angry Miao driver
+ * (`src/drivers/angry-miao/`) sends; it does not share constants with the
+ * other Yichip brands, so their changes cannot move this mouse.
  *
  * Sources: replies read over the USB cable and the vendor configurator
  * (ammaster.angrymiao.com, model page am30). See
  * docs/angry-miao-infinity.md.
  */
-import type { GearHubProfile, GearHubTransport } from "../gearhub/index.js";
 
-export * from "../gearhub/index.js";
+/** Yichip's vendor id. Other brands ship on it, so it never identifies this mouse alone. */
+export const ANGRY_MIAO_VENDOR_ID = 0x3151;
+/** One unnumbered 64-byte feature report on usage page 0xFFFF, usage 0x02. */
+export const AM30_REPORT_ID = 0;
+export const AM30_REPORT_SIZE = 64;
+export const AM30_USAGE_PAGE = 0xffff;
+export const AM30_USAGE = 0x02;
+
+/** Mouse commands. Blocks are read whole and written back whole. */
+export const AM30_CMD = {
+  GET_FIRMWARE: 0x80,
+  GET_DEVICE_ID: 0x8f,
+  GET_OPTIONS: 0xd3,
+  SET_OPTIONS: 0x53,
+  GET_DPI: 0xd4,
+  SET_DPI: 0x54,
+  GET_KEYMATRIX: 0xd0,
+  SET_KEYMATRIX: 0x50,
+} as const;
+
+/** Receiver relay commands. Raw: no checksum. */
+export const AM30_RELAY = {
+  SELECT_TARGET: 0xf6,
+  GET_STATUS: 0xf7,
+  NOTICE_READ: 0xfc,
+  SET_LENGTH: 0xfe,
+} as const;
+export const AM30_TARGET_MOUSE = 0x05;
+/** The vendor app sends `FE 40` before every relayed command. */
+export const AM30_RELAY_LENGTH = 0x40;
+
+/** Pad to 9 bytes; byte 7 is 255 minus the sum of bytes 0-6. */
+export function am30EncodeCommand(bytes: readonly number[]): Uint8Array {
+  const out = new Uint8Array(Math.max(9, bytes.length));
+  out.set(bytes);
+  let sum = 0;
+  for (let i = 0; i < 7; i++) sum = (sum + out[i]) & 0xff;
+  out[7] = (255 - sum) & 0xff;
+  return out;
+}
+
+/** Options block (`D3` / `53`) byte offsets. */
+export const AM30_OPT0_REPORT_RATE = 9;
+export const AM30_OPT0_DEBOUNCE = 10;
+export const AM30_OPT0_FLAGS = 12;
+export const AM30_OPT0_SLEEP_BT = 40;
+export const AM30_OPT0_SLEEP_24G = 44;
+export const AM30_OPT0_LIFT_OFF = 52;
+export const AM30_OPT0_ANGLE_SNAP = 53;
+
+/** Report rate byte: a code, not an index. */
+export const AM30_RATE_ENCODE: Readonly<Record<number, number>> = {
+  125: 8, 250: 4, 500: 2, 1000: 1, 2000: 132, 4000: 130, 8000: 129,
+};
+export const AM30_RATE_DECODE: Readonly<Record<number, number>> = Object.fromEntries(
+  Object.entries(AM30_RATE_ENCODE).map(([hz, code]) => [code, Number(hz)]),
+);
+export const AM30_RATES: readonly number[] = Object.keys(AM30_RATE_ENCODE).map(Number).sort((a, b) => a - b);
+
+/** Lift-off byte 52: 0, 1, 2. */
+export const AM30_LIFT_OFF_LEVELS = ["Low", "Medium", "High"] as const;
+export type Am30LiftOff = (typeof AM30_LIFT_OFF_LEVELS)[number];
+
+/** DPI block (`D4` / `54`): byte 2 active stage, byte 3 count, then X, Y and RGB per stage. */
+export const AM30_MAX_DPI_STAGES = 8;
+export const AM30_DPI_X_OFFSET = 8;
+export const AM30_DPI_Y_OFFSET = 24;
+export const AM30_DPI_RGB_OFFSET = 40;
 
 /** OPTIONPARAM0 debounce bytes for the 2.4 GHz and Bluetooth links. */
 export const AM30_OPT0_DEBOUNCE_24G = 61;
@@ -241,9 +307,18 @@ export const AM30_DEFAULT_BUTTON_MAPPINGS: Readonly<Record<string, string>> = {
   "Scroll Down": "Scroll Down",
 };
 
-/** A Yichip-protocol profile for an Angry Miao mouse. */
-export interface AngryMiaoProfile extends GearHubProfile {
+/** A Yichip-protocol Angry Miao model, keyed by its `8F` device id. */
+export interface AngryMiaoProfile {
+  deviceId: number;
   brand: "Angry Miao";
+  model: string;
+  sensor: string;
+  maxPollingHz: number;
+  minDpi: number;
+  maxDpi: number;
+  dpiStep: number;
+  /** Key matrix slot per physical button. */
+  buttons: ReadonlyArray<{ name: string; slot: number }>;
 }
 
 /**
@@ -278,11 +353,13 @@ export const ANGRY_MIAO_PROFILES: ReadonlyMap<number, AngryMiaoProfile> = new Ma
   [ANGRY_MIAO_INFINITY_PROFILE.deviceId, ANGRY_MIAO_INFINITY_PROFILE],
 ]);
 
-/**
- * Transport by product id. The receiver relay matches the shared driver's, plus the
- * vendor app's `F6 05` and `FE 40` before every command.
- */
-export const ANGRY_MIAO_PRODUCTS: ReadonlyMap<number, GearHubTransport> = new Map([
+export interface AngryMiaoTransport {
+  transport: "direct" | "dongle";
+  relayLength?: number;
+}
+
+/** Transport by product id. The receiver relays every mouse command. */
+export const ANGRY_MIAO_PRODUCTS: ReadonlyMap<number, AngryMiaoTransport> = new Map<number, AngryMiaoTransport>([
   [0x402a, { transport: "direct" }],
-  [0x5007, { transport: "dongle", relayLength: 0x40 }],
+  [0x5007, { transport: "dongle", relayLength: AM30_RELAY_LENGTH }],
 ]);

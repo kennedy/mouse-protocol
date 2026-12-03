@@ -7,13 +7,22 @@ import {
   am30DebounceRaw,
   am30DecodeBattery,
   am30DecodeReceiverLight,
+  am30EncodeCommand,
   am30EncodeReceiverLight,
+  AM30_RATE_DECODE,
   ANGRY_MIAO_INFINITY_PROFILE,
   ANGRY_MIAO_PRODUCTS,
   ANGRY_MIAO_PROFILES,
-  GEARHUB_DEVICE_PROFILES,
-  GEARHUB_PRODUCTS,
 } from "./index.ts";
+import { GEARHUB_DEVICE_PROFILES, GEARHUB_PRODUCTS } from "../gearhub/index.ts";
+
+it("stamps the checksum and decodes the rate codes the mouse uses", () => {
+  // Captured: D6 00 00 00 00 00 00 29 (battery read).
+  assert.deepEqual([...am30EncodeCommand([0xd6])], [0xd6, 0, 0, 0, 0, 0, 0, 0x29, 0]);
+  // Captured option blocks: 0x01 at 1000 Hz, 0x81 at 8000 Hz.
+  assert.equal(AM30_RATE_DECODE[0x01], 1000);
+  assert.equal(AM30_RATE_DECODE[0x81], 8000);
+});
 
 it("names the Infinity from its device id and claims its cable and receiver product ids", () => {
   const profile = ANGRY_MIAO_PROFILES.get(2222);

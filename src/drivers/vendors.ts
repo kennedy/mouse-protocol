@@ -36,7 +36,7 @@ import {
   GEARHUB_PRODUCTS,
   GEARHUB_VENDOR_ID,
 } from "@openmouse/protocol/gearhub";
-import { ANGRY_MIAO_PRODUCTS } from "@openmouse/protocol/angry-miao";
+import { ANGRY_MIAO_PRODUCTS, ANGRY_MIAO_VENDOR_ID, AM30_USAGE, AM30_USAGE_PAGE } from "@openmouse/protocol/angry-miao";
 import { GWOLVES_PRODUCTS } from "./gwolves/products.ts";
 import { LAMZU_INCA_PRODUCTS, LAMZU_INCA_VENDOR_ID } from "@openmouse/protocol/lamzu";
 import {
@@ -919,9 +919,9 @@ export const GEARHUB_HID_FILTERS: HIDDeviceFilter[] = [...GEARHUB_PRODUCTS.entri
   }),
 );
 
-/** Angry Miao mice and receivers, on the same shared vendor id as GearHub. */
+/** Angry Miao mice and receivers, on Yichip's shared vendor id. */
 export const ANGRY_MIAO_HID_FILTERS: HIDDeviceFilter[] = [...ANGRY_MIAO_PRODUCTS.keys()].map(
-  (productId) => ({ vendorId: GEARHUB_VENDOR_ID, productId, usagePage: 0xffff, usage: 0x02 }),
+  (productId) => ({ vendorId: ANGRY_MIAO_VENDOR_ID, productId, usagePage: AM30_USAGE_PAGE, usage: AM30_USAGE }),
 );
 
 // Corsair NXP-family mice answer on the interface whose collection is usage
