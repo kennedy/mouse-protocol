@@ -11,9 +11,11 @@ import {
   AM30_OPT0_REPORT_RATE as OPT0_REPORT_RATE,
   AM30_OPT0_SLEEP_24G as OPT0_SLEEP_24G,
 } from "@openmouse/protocol/angry-miao";
-import { FantechHidClient } from "../fantech/hid.ts";
-import { GearHubHidClient } from "../gearhub/hid.ts";
+import { DEVICE_DRIVERS } from "../registry.ts";
 import { AngryMiaoHidClient } from "./hid.ts";
+
+/** Every registered driver that would take this device. */
+const claimants = (device: HIDDevice) => DEVICE_DRIVERS.filter((driver) => driver.supports(device)).map((driver) => driver.brand);
 
 /** The block names the captures were recorded under (`usbVersion` is the `8F` device id read). */
 const CMD = {
@@ -112,7 +114,7 @@ describe("AngryMiaoHidClient", () => {
   it("reads and writes over Bluetooth in report 6, as captured", async () => {
     const { device, sent } = fakeBluetooth();
     assert.equal(AngryMiaoHidClient.isSupported(device), true);
-    assert.equal(GearHubHidClient.isSupported(device), false, "the AJ179 PRO driver shares 0x402C");
+    assert.deepEqual(claimants(device), ["Angry Miao"], "the AJ179 PRO driver shares 0x402C");
     const client = new AngryMiaoHidClient(device);
     const status = await client.readStatus();
     assert.equal(status.name, "Angry Miao Infinity .100");
@@ -131,12 +133,11 @@ describe("AngryMiaoHidClient", () => {
     assert.deepEqual([...write.subarray(1 + 40, 1 + 46)], [0x2c, 0x01, 0x2c, 0x01, 0x3c, 0x00], "only the Bluetooth timer changes");
   });
 
-  it("claims its cable and receiver by product id and name, which the shared driver and Fantech leave alone", () => {
+  it("claims its cable and receiver by product id and name; the registry keeps the shared driver and Fantech off them", () => {
     for (const ids of [WIRED, RECEIVER]) {
       const { device } = fakeDevice({ ids });
       assert.equal(AngryMiaoHidClient.isSupported(device), true);
-      assert.equal(GearHubHidClient.isSupported(device), false);
-      assert.equal(FantechHidClient.isSupported(device), false);
+      assert.deepEqual(claimants(device), ["Angry Miao"]);
     }
     assert.equal(AngryMiaoHidClient.isSupported(fakeDevice({ ids: { vendorId: 0x3151, productId: 0x402d } }).device), false);
     // linux-hardware.org lists an AJAZZ receiver on 3151:5007.
