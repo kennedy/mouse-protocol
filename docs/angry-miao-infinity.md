@@ -29,6 +29,7 @@ files.
 | `dongle-reads.json` | The same configurator reading through the 2.4 GHz receiver |
 | `openmouse-hardware-test-wired.json` | OpenMouse's hardware test on the cable (Download log) |
 | `openmouse-hardware-test-wireless.json` | OpenMouse's hardware test on the receiver (Download log); recorded before the driver family and the `Mouse` firmware prefix were renamed |
+| `bluetooth-reads.json` | The first reads over Bluetooth (macOS, `8F 80 D4 D3 D0` and the `77` battery), recorded with a passive WebHID logger |
 
 The manual gives 50 to 30000 DPI, eight default stages and 125 to 8000 Hz
 polling. The reads agree.
@@ -39,7 +40,14 @@ polling. The reads agree.
 | --- | --- | --- | --- |
 | USB cable | 3151:402A | FFFF:0002, unnumbered 64-byte feature | claimed |
 | 2.4 GHz receiver | 3151:5007 | FFFF:0002, unnumbered 64-byte feature | claimed |
-| Bluetooth | unknown | unknown | **not claimed** |
+| Bluetooth | 3151:402C | FF55:0202, output and input report 6 | claimed |
+
+On Bluetooth the mouse is "AM INFINITY BT MOUSE". Each command is the cable
+command behind a `55` byte, sent as output report 6; the reply comes back the
+same way as input report 6. `77` is a Bluetooth-only battery request (byte 1,
+percent; `88` means asleep), and `D6` also answers. The AJ179 PRO uses the same
+product id and framing, so the shared Yichip driver skips devices named Angry
+Miao. The vendor web app does not offer Bluetooth for this mouse.
 
 Before this change, 0x402A matched only the Fantech driver, and OpenMouse
 reported "Fantech command 144 was not answered (all-zero response)". The
@@ -131,7 +139,7 @@ Commands are the request byte; writes have no reply and are verified with the ma
 | --- | --- | --- | --- |
 | USB cable | Done (hardware) | 3151:402A, direct | — |
 | 2.4 GHz receiver | Done (hardware) | 3151:5007, relay with `F6 05` + `FE 40` per command | — |
-| Bluetooth | Needs capture | unknown PID and collection | Pair over Bluetooth, record the VID:PID and HID collections, then capture the vendor app |
+| Bluetooth | Done (hardware) | 3151:402C, report 6 behind `55`; battery also via `77` | — |
 | Buttons: mouse, DPI and disabled actions | Done (hardware) | `D0` read; `50 <profile> <slot>` + 4-byte action. Back is slot 4, Forward slot 3 | — |
 | Left locked to Left Click | Done (tests) | driver rule, as in the vendor app | — |
 | Restore defaults (key mapping) | Done (hardware) | rewrite each slot that differs with the factory action | — |
@@ -160,7 +168,7 @@ Commands are the request byte; writes have no reply and are verified with the ma
 | Receiver firmware | Done (hardware) | `F0`, `FB` (byte 3, no echo), `AE`, sent to the receiver | — |
 | Onboard profiles (2) | Done (hardware) | `85` byte 1 is read before `D0`, which takes the profile; `D3`/`D4`/`54` carry no profile byte. Switch: `05 <profile> 02`, confirm with `85`, then `62 00` as the vendor app sends. After a switch `D3` byte 8 follows the profile. Each profile keeps its own DPI table, polling rate and buttons (the vendor app's profile notice; polling confirmed on hardware); the light and standby read the same on both | — |
 | Receiver pairing | Needs capture | — | Capture the app's pairing flow on the receiver |
-| Clear Bluetooth pairings | Captured (app code) | `61` | Only with Bluetooth support |
+| Clear Bluetooth pairings | Captured (app code) | `61` | Add a button; test on hardware |
 | Import / export configuration | Not planned | app file format, not a device command | — |
 | Firmware version check | Not planned | needs the vendor's version server | — |
 | Factory reset, firmware upgrade | Not planned | `02`, bootloader commands | — |
@@ -196,6 +204,13 @@ USB cable, mouse SoC firmware 1.1.1, OpenMouse local build:
 | Profile 1 → 2 → 1 (macOS) | `05 01 02`, `85` confirmed, `62 00`. Profile 2 read polling code `01` (1000 Hz) while profile 1 read `81` (8000 Hz); `D4`, the light and standby read the same on both |
 
 A second app polling the receiver at the same time crosses relayed replies. Cutting one off mid-relay left `F7` byte 5 at 0 (not ready to send) until the receiver was unplugged.
+
+Bluetooth (3151:402C), macOS, OpenMouse local build:
+
+| Check | Result |
+| --- | --- |
+| Identity and every read | device id 2222, SoC `0x0318`; `D4`, `D3` and `D0` in the cable layout; battery from `D6` with its charge state |
+| OpenMouse hardware test | pass: 13 checks OK, polling sampling skipped (no movement). The flash round-trip wrote 800 DPI, 4000 Hz and Low lift-off, read each back and restored it |
 
 Sensor output, lift-off height and the delivered polling rate were not
 measured.
