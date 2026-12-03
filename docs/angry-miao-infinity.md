@@ -49,6 +49,14 @@ hot-swappable mouse battery. `F7` byte 10 is that spare's charge (1-100;
 the vendor app reads 100 as full, lower as charging, 0 as no battery). `F7`
 byte 2 mirrors the battery in the mouse, which is `D6` byte 3.
 
+On the receiver the vendor app reads the receiver's own versions instead of
+the mouse's `AD` (which reads 0 there): `F0` USB and `AE` LED (LE16 at bytes
+1-2) and `FB` RF (byte 3; the reply does not echo), with 500 ms after `F0`.
+OpenMouse shows them as `Receiver USB 0x0008`, `Receiver RF 0xf0` and
+`Receiver LED 0x0109`. When `F7` byte 4 is not 0 the mouse is asleep, off or on
+another link: OpenMouse then shows the receiver alone (its versions, light and
+spare battery) and relays nothing.
+
 ## Settings and model-specific layout
 
 - DPI: 50 to 30000 in 50 DPI steps, 8 stages with colours, active stage. The

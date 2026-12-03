@@ -36,14 +36,18 @@ import {
   AM30_OPT0_MOTION_SYNC,
   AM30_PROFILE_COUNT,
   AM30_RECEIVER_BRIGHTNESS,
+  AM30_RECEIVER_GET_LED_VERSION,
   AM30_RECEIVER_GET_LIGHT,
   AM30_RECEIVER_GET_LIGHT_SWITCH,
+  AM30_RECEIVER_GET_RF_VERSION,
+  AM30_RECEIVER_GET_USB_VERSION,
   AM30_RECEIVER_SET_LIGHT_SWITCH,
   AM30_RECEIVER_SPEEDS,
   AM30_SET_BLAST_MODE,
   AM30_SET_PROFILE,
   AM30_SLEEP_NEVER,
   AM30_SLEEP_OPTIONS,
+  AM30_STATUS_MOUSE_OFFLINE,
   am30DebounceGear,
   am30DebounceRaw,
   am30DecodeBattery,
@@ -53,6 +57,7 @@ import {
   am30EncodeButtonAction,
   am30EncodeReceiverLight,
   am30FirmwareLabels,
+  am30ReceiverFirmwareLabels,
   ANGRY_MIAO_INFINITY_PROFILE,
   ANGRY_MIAO_PRODUCTS,
   ANGRY_MIAO_PROFILES,
@@ -85,6 +90,8 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   private dpiCount: number = GEARHUB_MAX_DPI_STAGES;
   /** `80` reply from the last status read. */
   private firmwareCode: number | null = null;
+  /** Receiver firmware labels, read once per connection. */
+  private receiverFirmware: string[] | null = null;
 
   constructor(device: HIDDevice) {
     super(device, ANGRY_MIAO_PRODUCTS);
@@ -352,12 +359,12 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   }
 
   /** Commands for the receiver itself: straight to it, never relayed to the mouse. */
-  private receiverCommand(packet: Uint8Array, expectReply: boolean): Promise<Uint8Array | null> {
+  private receiverCommand(packet: Uint8Array, expectReply: boolean, echoes = true): Promise<Uint8Array | null> {
     return this.enqueue(async () => {
       await this.open();
       await this.rawSend(packet);
       await delay(10);
-      return expectReply ? this.verifyReply(await this.rawRead(), packet[0], true) : null;
+      return expectReply ? this.verifyReply(await this.rawRead(), packet[0], echoes) : null;
     });
   }
 
@@ -369,6 +376,54 @@ export class AngryMiaoHidClient extends GearHubHidClient {
       await delay(10);
       return this.rawRead();
     });
+  }
+
+  /** The vendor app's order: USB, a 500 ms pause, RF, LED. */
+  private async readReceiverFirmware(): Promise<string[]> {
+    if (this.receiverFirmware) return this.receiverFirmware;
+    const read = async (command: number, echoes = true) => {
+      try { return await this.receiverCommand(encodeCommand([command]), true, echoes); } catch { return null; }
+    };
+    const usb = await read(AM30_RECEIVER_GET_USB_VERSION);
+    await delay(500);
+    const rf = await read(AM30_RECEIVER_GET_RF_VERSION, false);
+    const led = await read(AM30_RECEIVER_GET_LED_VERSION);
+    const labels = am30ReceiverFirmwareLabels(usb, rf, led);
+    if (labels.length > 0) this.receiverFirmware = labels;
+    return labels;
+  }
+
+  /** The receiver answers on its own while the mouse sleeps, is off, or is on another link. */
+  private async receiverOnlyStatus(receiverStatus: Uint8Array): Promise<MouseStatus> {
+    let receiverLight: MouseLighting | undefined;
+    try { receiverLight = await this.readReceiverLight(); } catch { /* Optional: the zone stays hidden. */ }
+    const firmware = await this.readReceiverFirmware();
+    const spareBattery = am30DecodeSpareBattery(receiverStatus);
+    const { brand, model } = ANGRY_MIAO_INFINITY_PROFILE;
+    const name = `${brand} ${model}`;
+    return {
+      brand,
+      name,
+      ui: {
+        family: "gearhub",
+        settingsReady: false,
+        defaultDisplayName: name,
+        hideAdvancedLighting: true,
+        separateLightingZones: true,
+        statusNote: "The receiver is connected, but the mouse is not answering. Wake it, or switch it to 2.4 GHz.",
+      },
+      batteryPercent: null,
+      batteryState: "Unknown",
+      dpi: 0,
+      pollingRateHz: 0,
+      activeProfile: null,
+      liftOffDistance: null,
+      connectionType: "Wireless",
+      connectionDetail: "2.4 GHz",
+      firmware,
+      ...(spareBattery ? { spareBattery } : {}),
+      ...(receiverLight ? { lightingZones: [receiverLight] } : {}),
+    };
   }
 
   private async readReceiverLight(): Promise<MouseLighting> {
@@ -414,6 +469,11 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   override async readStatus(): Promise<MouseStatus> {
     this.lastKeyMatrix = null;
     this.firmwareCode = null;
+    let receiverStatus: Uint8Array | null = null;
+    if (this.transport === "dongle") {
+      try { receiverStatus = await this.readReceiverStatus(); } catch { /* The shared read below reports it. */ }
+      if (receiverStatus && receiverStatus[AM30_STATUS_MOUSE_OFFLINE] !== 0) return this.receiverOnlyStatus(receiverStatus);
+    }
     // Read first: `D0` and `50` take the profile index.
     let profile: number | null = null;
     try { profile = await this.readProfile(); } catch { /* Optional: the profile selector stays hidden. */ }
@@ -434,16 +494,20 @@ export class AngryMiaoHidClient extends GearHubHidClient {
       turboMode = this.blastMode ?? (await this.command([AM30_GET_BLAST_MODE]))[1] === 1;
     } catch { /* Optional: the switch stays hidden. */ }
     let usbCode: number | null = null;
-    try {
-      const reply = await this.command([AM30_GET_USB_VERSION]);
-      usbCode = reply[1] | (reply[2] << 8);
-    } catch { /* Optional: the package version needs it. */ }
+    // On 2.4 GHz `AD` reads 0; the vendor app reads the receiver's versions there instead.
+    if (this.transport !== "dongle") {
+      try {
+        const reply = await this.command([AM30_GET_USB_VERSION]);
+        usbCode = reply[1] | (reply[2] << 8);
+      } catch { /* Optional: the package version needs it. */ }
+    }
     const firmware = am30FirmwareLabels(usbCode, this.firmwareCode || null);
     let receiverLight: MouseLighting | undefined;
     let spareBattery: ReturnType<typeof am30DecodeSpareBattery> = null;
     if (this.transport === "dongle") {
       try { receiverLight = await this.readReceiverLight(); } catch { /* Optional: the zone stays hidden. */ }
-      try { spareBattery = am30DecodeSpareBattery(await this.readReceiverStatus()); } catch { /* Optional. */ }
+      firmware.push(...await this.readReceiverFirmware());
+      if (receiverStatus) spareBattery = am30DecodeSpareBattery(receiverStatus);
     }
     const mouseLight = opt0 ? this.mouseLight(opt0) : undefined;
 

@@ -94,7 +94,29 @@ export function am30FirmwareLabels(usbCode: number | null, socCode: number | nul
   ];
 }
 
+/** Receiver firmware reads, sent to the receiver itself. The vendor app reads these instead of `AD` on 2.4 GHz. */
+export const AM30_RECEIVER_GET_USB_VERSION = 0xf0;
+export const AM30_RECEIVER_GET_RF_VERSION = 0xfb;
+export const AM30_RECEIVER_GET_LED_VERSION = 0xae;
+
+/** `F0` and `AE` hold LE16 codes at bytes 1-2; `FB` does not echo and holds the RF code in byte 3. */
+export function am30ReceiverFirmwareLabels(
+  usb: Uint8Array | null,
+  rf: Uint8Array | null,
+  led: Uint8Array | null,
+): string[] {
+  const le16 = (reply: Uint8Array) => reply[1] | (reply[2] << 8);
+  return [
+    ...(usb ? [`Receiver USB ${hexCode(le16(usb))}`] : []),
+    ...(rf ? [`Receiver RF 0x${rf[3].toString(16).padStart(2, "0")}`] : []),
+    ...(led ? [`Receiver LED ${hexCode(le16(led))}`] : []),
+  ];
+}
+
 export type Am30ChargeState = "Discharging" | "Charging" | "Full" | "Unknown";
+
+/** Receiver status (`F7`) byte 4: 0 while the mouse is linked. */
+export const AM30_STATUS_MOUSE_OFFLINE = 4;
 
 /** Receiver status (`F7`) byte 10: the spare battery in the dock, 1-100; 0 = none. */
 export const AM30_STATUS_SPARE_BATTERY = 10;

@@ -9,6 +9,7 @@ import {
   OPT0_SLEEP_24G,
 } from "@openmouse/protocol/gearhub";
 import {
+  AM30_GET_USB_VERSION,
   AM30_OPT0_DEBOUNCE_24G as OPT0_DEBOUNCE_24G,
   AM30_OPT0_DEBOUNCE_BT as OPT0_DEBOUNCE_BT,
 } from "@openmouse/protocol/angry-miao";
@@ -479,5 +480,41 @@ describe("AngryMiaoHidClient", () => {
     assert.deepEqual([...lightWrites[1].subarray(0, 8)], [0x07, 1, 0, 0, 0, 0, 0, 0xf7]);
     await client.setLighting({ zone: "Receiver", mode: "Off", color: null });
     assert.deepEqual([...sent.at(-3)!.subarray(0, 2)], [0x07, 0], "off only flips the switch");
+  });
+
+  it("reports the receiver and the mouse apart on 2.4 GHz", async () => {
+    const dongle = capture("dongle-reads.json");
+    const bytes = (hex: string) => [...Buffer.from(hex, "hex")];
+    // Receiver versions from the dongle capture: USB 1.0.7, RF 1.0.8, LED 1.0.5 in the vendor app.
+    const receiverReplies = {
+      0xf0: [0xf0, 0x08, 0x00],
+      0xfb: [0xdf, 0, 0, 0xf0],
+      0xae: [0xae, 0x09, 0x01],
+    };
+    const replies = {
+      [CMD.GET_OPTIONPARAM0]: bytes(dongle.relayed.option0),
+      [CMD.GET_DPI]: bytes(dongle.relayed.dpi),
+      [CMD.GET_FIRMWARE]: [CMD.GET_FIRMWARE, 0x18, 0x03],
+    };
+    const { device, sent } = fakeDevice({ ids: RECEIVER, receiverReplies, replies });
+    const client = new AngryMiaoHidClient(device);
+    const status = await client.readStatus();
+    assert.deepEqual(status.firmware, [
+      "SoC 0x0318", "Receiver USB 0x0008", "Receiver RF 0xf0", "Receiver LED 0x0109", "PixArt PAW3950",
+    ]);
+    assert.equal(sent.some((report) => report[0] === AM30_GET_USB_VERSION), false, "AD is a cable read");
+    const before = sent.length;
+    await client.readStatus();
+    assert.equal(sent.slice(before).some((report) => report[0] === 0xf0), false, "receiver versions are read once");
+
+    // F7 byte 4 = 1: the mouse is asleep, off, or on another link; byte 10 is a spare at 90 %.
+    const offline = fakeDevice({ ids: RECEIVER, receiverReplies, replies, status: [0, 0, 0, 1, 1, 1, 2, 0, 0, 1, 0x5a] });
+    const alone = await new AngryMiaoHidClient(offline.device).readStatus();
+    assert.equal(alone.ui?.settingsReady, false);
+    assert.equal(alone.name, "Angry Miao Infinity");
+    assert.equal(alone.connectionType, "Wireless");
+    assert.deepEqual(alone.firmware, ["Receiver USB 0x0008", "Receiver RF 0xf0", "Receiver LED 0x0109"]);
+    assert.deepEqual(alone.spareBattery, { percent: 90, state: "Charging" });
+    assert.equal(offline.sent.some((report) => report[0] === 0xf6), false, "nothing is relayed to an absent mouse");
   });
 });
