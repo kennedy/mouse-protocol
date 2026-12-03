@@ -92,6 +92,8 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   private firmwareCode: number | null = null;
   /** Receiver firmware labels, read once per connection. */
   private receiverFirmware: string[] | null = null;
+  /** `8F` device id from the last status read; writes need a known one. */
+  private deviceId: number | null = null;
 
   constructor(device: HIDDevice) {
     super(device, ANGRY_MIAO_PRODUCTS);
@@ -106,7 +108,20 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   }
 
   protected override profileFor(deviceId: number): GearHubProfile {
+    this.deviceId = deviceId;
     return ANGRY_MIAO_PROFILES.get(deviceId) ?? gearHubProfileFor(deviceId);
+  }
+
+  private get modelVerified(): boolean {
+    return this.deviceId !== null && ANGRY_MIAO_PROFILES.has(this.deviceId);
+  }
+
+  /** Product ids and names are shared, so only a device id we have tested may be written to. */
+  protected override async sendWrite(cmd: Uint8Array): Promise<void> {
+    if (!this.modelVerified) {
+      throw new Error(`Device id ${this.deviceId ?? "unknown"} is not a verified Angry Miao model; settings are read-only.`);
+    }
+    return super.sendWrite(cmd);
   }
 
   private buttonSlots() {
@@ -469,6 +484,7 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   override async readStatus(): Promise<MouseStatus> {
     this.lastKeyMatrix = null;
     this.firmwareCode = null;
+    this.deviceId = null;
     let receiverStatus: Uint8Array | null = null;
     if (this.transport === "dongle") {
       try { receiverStatus = await this.readReceiverStatus(); } catch { /* The shared read below reports it. */ }
@@ -518,6 +534,10 @@ export class AngryMiaoHidClient extends GearHubHidClient {
         hideAdvancedLighting: true,
         separateLightingZones: true,
         ...(status.ui.dpiStageEditor ? { dpiStageEditor: { ...status.ui.dpiStageEditor, countEditable: true } } : {}),
+        ...(this.modelVerified ? {} : {
+          settingsReady: false,
+          statusNote: `This mouse reports device id ${this.deviceId ?? "unknown"}, which OpenMouse has not verified, so its settings are read-only.`,
+        }),
       },
       dpiStages: status.dpiStages?.slice(0, count),
       dpiStageColors: status.dpiStageColors?.slice(0, count),

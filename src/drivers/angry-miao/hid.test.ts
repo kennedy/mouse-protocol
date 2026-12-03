@@ -482,6 +482,23 @@ describe("AngryMiaoHidClient", () => {
     assert.deepEqual([...sent.at(-3)!.subarray(0, 2)], [0x07, 0], "off only flips the switch");
   });
 
+  it("only writes to a device id it has verified", async () => {
+    const reads = capture("cable-reads.json");
+    // 1893 is the Attack Shark R2, another mouse on this chip.
+    const { device, sent } = fakeDevice({ ids: WIRED, replies: {
+      [CMD.GET_USB_VERSION]: [CMD.GET_USB_VERSION, 1893 & 0xff, 1893 >> 8],
+      [CMD.GET_DPI]: [...Buffer.from(reads.replies.dpi, "hex")],
+      [CMD.GET_OPTIONPARAM0]: [...Buffer.from(reads.replies.option0, "hex")],
+    } });
+    const client = new AngryMiaoHidClient(device);
+    const status = await client.readStatus();
+    assert.equal(status.ui?.settingsReady, false);
+    assert.match(status.ui?.statusNote ?? "", /1893/);
+    await assert.rejects(client.setMotionSync(true), /not a verified Angry Miao model/);
+    await assert.rejects(client.setDpiStageCount(4), /not a verified Angry Miao model/);
+    assert.equal(sent.some((report) => report[0] === CMD.SET_OPTIONPARAM0 || report[0] === CMD.SET_DPI), false);
+  });
+
   it("reports the receiver and the mouse apart on 2.4 GHz", async () => {
     const dongle = capture("dongle-reads.json");
     const bytes = (hex: string) => [...Buffer.from(hex, "hex")];
