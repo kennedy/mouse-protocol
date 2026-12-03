@@ -28,6 +28,7 @@ const capture = (name: string) =>
  */
 function fakeDevice(options: {
   ids: { vendorId: number; productId: number };
+  productName?: string;
   replies?: Record<number, number[]>;
   receiverReplies?: Record<number, number[]>;
   status?: number[];
@@ -48,7 +49,7 @@ function fakeDevice(options: {
   let last = status;
   const device = {
     ...options.ids,
-    productName: "AM INFINITY MOUSE",
+    productName: options.productName ?? (wired ? "Angry Miao Infinity" : "AM INFINITY 8K MOUSE"),
     opened: true,
     collections: [{ usagePage: 0xffff, usage: 0x02, children: [] }],
     open: async () => {},
@@ -71,7 +72,7 @@ function fakeDevice(options: {
 }
 
 describe("AngryMiaoHidClient", () => {
-  it("claims the cable and receiver product ids, which the shared driver and Fantech leave alone", () => {
+  it("claims its cable and receiver by product id and name, which the shared driver and Fantech leave alone", () => {
     for (const ids of [WIRED, RECEIVER]) {
       const { device } = fakeDevice({ ids });
       assert.equal(AngryMiaoHidClient.isSupported(device), true);
@@ -79,6 +80,10 @@ describe("AngryMiaoHidClient", () => {
       assert.equal(FantechHidClient.isSupported(device), false);
     }
     assert.equal(AngryMiaoHidClient.isSupported(fakeDevice({ ids: { vendorId: 0x3151, productId: 0x402d } }).device), false);
+    // linux-hardware.org lists an AJAZZ receiver on 3151:5007.
+    for (const productName of ["AJAZZ 2.4G 8K", ""]) {
+      assert.equal(AngryMiaoHidClient.isSupported(fakeDevice({ ids: RECEIVER, productName }).device), false, productName);
+    }
     assert.equal(new AngryMiaoHidClient(fakeDevice({ ids: WIRED }).device).transport, "direct");
     assert.equal(new AngryMiaoHidClient(fakeDevice({ ids: RECEIVER }).device).transport, "dongle");
   });

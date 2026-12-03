@@ -66,6 +66,9 @@ const RECEIVER_EFFECTS: readonly MouseLightingMode[] = [
   "Static", "Breathing single", "Neon", "Wave", "Marquee", "Ring", "Buffer", "Chase",
 ];
 
+/** Cable "Angry Miao Infinity", receiver "AM INFINITY 8K MOUSE"; other brands reuse both product ids. */
+const ANGRY_MIAO_NAME = /angry\s*miao|\bAM\s+INFINITY\b/i;
+
 /**
  * Angry Miao Infinity (AM30). The mouse speaks the Yichip protocol, so the shared
  * driver does the I/O and the relay. This client applies Angry Miao's settings
@@ -89,6 +92,7 @@ export class AngryMiaoHidClient extends GearHubHidClient {
 
   static override isSupported(device: HIDDevice): boolean {
     if (device.vendorId !== GEARHUB_VENDOR_ID || !ANGRY_MIAO_PRODUCTS.has(device.productId)) return false;
+    if (!ANGRY_MIAO_NAME.test(device.productName ?? "")) return false;
     const hasControl = (collections: readonly HIDCollectionInfo[]): boolean =>
       collections.some((c) => (c.usagePage === 0xffff && c.usage === 0x02) || hasControl(c.children ?? []));
     return hasControl(device.collections);
