@@ -30,6 +30,7 @@ files.
 | `openmouse-hardware-test-wired.json` | OpenMouse's hardware test on the cable (Download log) |
 | `openmouse-hardware-test-wireless.json` | OpenMouse's hardware test on the receiver (Download log); recorded before the driver family and the `Mouse` firmware prefix were renamed |
 | `bluetooth-reads.json` | The first reads over Bluetooth (macOS, `8F 80 D4 D3 D0` and the `77` battery), recorded with a passive WebHID logger |
+| `openmouse-hardware-test-bluetooth.json` | OpenMouse's hardware test on Bluetooth (Download log) |
 
 The manual gives 50 to 30000 DPI, eight default stages and 125 to 8000 Hz
 polling. The reads agree.
@@ -210,7 +211,7 @@ Bluetooth (3151:402C), macOS, OpenMouse local build:
 | Check | Result |
 | --- | --- |
 | Identity and every read | device id 2222, SoC `0x0318`; `D4`, `D3` and `D0` in the cable layout; battery from `D6` with its charge state |
-| OpenMouse hardware test | pass: 13 checks OK, polling sampling skipped (no movement). The flash round-trip wrote 800 DPI, 4000 Hz and Low lift-off, read each back and restored it |
+| OpenMouse hardware test (`openmouse-hardware-test-bluetooth.json`) | pass: 13 checks OK, polling sampling skipped (no movement). The flash round-trip wrote 800 DPI, 4000 Hz and Low lift-off, read each back and restored it |
 
 Sensor output, lift-off height and the delivered polling rate were not
 measured.
