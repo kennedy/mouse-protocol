@@ -464,6 +464,14 @@ describe("AngryMiaoHidClient", () => {
     assert.equal(await spare(0), undefined, "no spare in the dock");
     assert.equal(await spare(0xff), undefined);
 
+    const onHardware = async (status: number[]) => {
+      const { device } = fakeDevice({ ids: RECEIVER, replies, status });
+      return (await new AngryMiaoHidClient(device).readStatus()).spareBattery;
+    };
+    assert.deepEqual(await onHardware(bytes(dongle.status.replyReady)), { percent: 99, state: "Charging" });
+    const removed = capture("receiver-spare-removed.json");
+    assert.equal(await onHardware(bytes(removed.status.replyReady)), undefined, "spare taken out of the dock");
+
     const { device } = fakeDevice({ ids: WIRED, replies });
     assert.equal((await new AngryMiaoHidClient(device).readStatus()).spareBattery, undefined, "the cable has no receiver");
   });
