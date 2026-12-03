@@ -28,6 +28,7 @@ files.
 | `cable-vendor-writes.json` | The vendor web configurator (ammaster.angrymiao.com) changing one setting at a time and restoring it, recorded with a passive WebHID logger |
 | `dongle-reads.json` | The same configurator reading through the 2.4 GHz receiver |
 | `openmouse-hardware-test-wired.json` | OpenMouse's hardware test on the cable (Download log) |
+| `openmouse-hardware-test-wireless.json` | OpenMouse's hardware test on the receiver (Download log); recorded before the driver family and the `Mouse` firmware prefix were renamed |
 
 The manual gives 50 to 30000 DPI, eight default stages and 125 to 8000 Hz
 polling. The reads agree.
@@ -135,10 +136,10 @@ Commands are the request byte; writes have no reply and are verified with the ma
 | Left locked to Left Click | Done (tests) | driver rule, as in the vendor app | — |
 | Restore defaults (key mapping) | Done (hardware) | rewrite each slot that differs with the factory action | — |
 | Wheel up / down | Done (hardware) | slots 14 / 15: `01 00 F5 01` / `01 00 F5 FF` | — |
-| Keyboard keys and combinations | Captured (one key on hardware) | `00 <usage> 00 00`; one modifier `00 00 <mod> <key>`; two `00 <mod1> <mod2> <key>` | Needs a key picker in OpenMouse's remap card |
+| Keyboard keys and combinations | Not planned | `00 <usage> 00 00`; one modifier `00 00 <mod> <key>`; two `00 <mod1> <mod2> <key>`; one key verified on hardware | Open to contributors: needs a key picker in OpenMouse's remap card |
 | Media keys | Done (hardware) | `03 00 <usage> 00` (E9 vol+, EA vol-, E2 mute, CD play/pause) | Volume Up read back; Volume Down on Back worked by hand; Mute and Play/Pause not sent yet |
 | Auto-click | Captured (app code) | `0B <key> <interval ms> <repeat>` | Add with a small form; test on hardware |
-| Macros | Needs capture | action `09 <mode> <index> 00`; storage via `16`, offsets `57` / `D7` | Capture creating, saving and deleting one macro |
+| Macros | Not planned | action `09 <mode> <index> 00`; storage via `16`, offsets `57` / `D7` | Open to contributors: capture creating, saving and deleting one macro |
 | DPI stage values, colours, active stage | Done (hardware) | `D4` read / `54` write, whole table | — |
 | DPI stage count (1-8) | Done (hardware) | `D4` byte 3; the active stage clamps to count-1 | — |
 | DPI quick switch | Captured | `63 <0\|1>`, then the app rewrites `54` unchanged; read `E3` byte 1 | Add a switch; check whether `E3` reflects the write (`E2` does not) |
@@ -146,7 +147,7 @@ Commands are the request byte; writes have no reply and are verified with the ma
 | Debounce | Done (hardware) | `D3` bytes 10, 61, 62 (table above) | — |
 | Lift-off distance | Done (hardware) | `D3` byte 52 | — |
 | Motion sync | Done (hardware) | `D3` byte 63 | — |
-| Angle snapping, ripple control | Done (tests) | `D3` bytes 53, 12 | Toggle each once from OpenMouse and read back |
+| Angle snapping, ripple control | Done (hardware) | `D3` bytes 53, 12 | — |
 | Blast Mode | Done (tests) | `62 <0\|1>`; `E2` does not reflect it on SoC 1.1.1 | — |
 | Standby, current link, presets | Done (hardware) | `D3` 44-45 (2.4 GHz) or 40-41 (Bluetooth) | — |
 | Standby, other link and custom values | Captured | same bytes; custom 15-65535 s | Needs a second sleep control and free entry in OpenMouse |
@@ -154,8 +155,10 @@ Commands are the request byte; writes have no reply and are verified with the ma
 | Mouse light | Done (hardware) | `D3` byte 60, RGB 54-59 | — |
 | Receiver light | Done (hardware) | `87`/`07`, `88`/`08` (above) | — |
 | Mouse battery and charge state | Done (hardware) | `D6` bytes 1-3 | — |
-| Spare battery in the receiver dock | Captured (app code) | `F7` byte 10: 1-100 percent, 100 = full, lower = charging, 0 = none | Add a status field (kennedy/openmouse#8); check byte 10 with the spare removed |
-| Onboard profiles (2) | Done (hardware) | `85` byte 1 is read before `D0`, which takes the profile; `D3`/`D4`/`54` carry no profile byte. Switch: `05 <profile> 02`, confirm with `85`, then `62 00` as the vendor app sends. After a switch `D3` byte 8 follows the profile | Profile 2 read the same `D3`/`D4`/`D0` as profile 1 (apart from `D3` byte 8); change one setting on profile 2 to prove each profile stores its own |
+| Spare battery in the receiver dock | Done (tests) | `F7` byte 10: 1-100 percent, 100 = full, lower = charging, 0 = none; reported as `spareBattery` | OpenMouse shows it (kennedy/openmouse#8); check byte 10 with the spare removed |
+| Receiver without the mouse | Done (hardware) | `F7` byte 4 not 0: receiver firmware, light and spare battery only, nothing relayed | — |
+| Receiver firmware | Done (hardware) | `F0`, `FB` (byte 3, no echo), `AE`, sent to the receiver | — |
+| Onboard profiles (2) | Done (hardware) | `85` byte 1 is read before `D0`, which takes the profile; `D3`/`D4`/`54` carry no profile byte. Switch: `05 <profile> 02`, confirm with `85`, then `62 00` as the vendor app sends. After a switch `D3` byte 8 follows the profile. Each profile keeps its own DPI table, polling rate and buttons (the vendor app's profile notice; polling confirmed on hardware); the light and standby read the same on both | — |
 | Receiver pairing | Needs capture | — | Capture the app's pairing flow on the receiver |
 | Clear Bluetooth pairings | Captured (app code) | `61` | Only with Bluetooth support |
 | Import / export configuration | Not planned | app file format, not a device command | — |
@@ -186,6 +189,11 @@ USB cable, mouse SoC firmware 1.1.1, OpenMouse local build:
 | Scroll Down → Disabled → restore defaults (macOS) | `50 00 0F` with `00 00 00 00`, then only slot 15 rewritten with `01 00 F5 FF`; final `D0` equals the first |
 | Back → Volume Up → Back (macOS) | `50 00 04` with `03 00 E9 00` read back at offset 16; the restore write equals the vendor app's |
 | DPI stage count 8 → 4 → 8 (macOS) | `54 00 03 04` read back with stages 5-8 unchanged; the final `D4` equals the first |
+| Mouse off, receiver plugged in (macOS) | the receiver alone: its firmware and light; mouse settings disabled. Switching the mouse back on brought the full page back without reconnecting |
+| OpenMouse hardware test (`openmouse-hardware-test-wireless.json`, macOS) | pass: 13 checks OK, polling sampling skipped (224 Hz averaged at 8000 Hz through the browser). The flash round-trip wrote 800 DPI, 4000 Hz and Low lift-off, read each back and restored it |
+| Angle snapping off → on → off, ripple off → on → off (macOS, standalone driver) | `53` changed only byte 53, then only byte 12; each `D3` read-back matched |
+| Mouse light `#d0021b` → `#ffffff` (macOS) | bytes 54-59 `FF`, byte 60 `01`; read back |
+| Profile 1 → 2 → 1 (macOS) | `05 01 02`, `85` confirmed, `62 00`. Profile 2 read polling code `01` (1000 Hz) while profile 1 read `81` (8000 Hz); `D4`, the light and standby read the same on both |
 
 A second app polling the receiver at the same time crosses relayed replies. Cutting one off mid-relay left `F7` byte 5 at 0 (not ready to send) until the receiver was unplugged.
 
