@@ -44,6 +44,7 @@ import {
   type GearHubTransport,
   type LiftOffLevel,
 } from "@openmouse/protocol/gearhub";
+import { ANGRY_MIAO_PRODUCT_NAME } from "@openmouse/protocol/angry-miao";
 
 /**
  * GearHub-V5 WebHID driver (VID 0x3151). Owns the 2.4 GHz relay handshake and
@@ -136,6 +137,8 @@ export class GearHubHidClient {
   static isSupported(device: HIDDevice): boolean {
     if (device.vendorId !== GEARHUB_VENDOR_ID) return false;
     if (!GEARHUB_PRODUCTS.has(device.productId)) return false;
+    // Angry Miao's Bluetooth mouse shares 0x402C; its own driver writes a different layout.
+    if (ANGRY_MIAO_PRODUCT_NAME.test(device.productName ?? "")) return false;
     const bluetooth = GEARHUB_PRODUCTS.get(device.productId)?.transport === "bluetooth";
     const hasControl = (collections: readonly HIDCollectionInfo[]): boolean =>
       collections.some(

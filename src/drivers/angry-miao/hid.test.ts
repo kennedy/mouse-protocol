@@ -112,6 +112,7 @@ describe("AngryMiaoHidClient", () => {
   it("reads and writes over Bluetooth in report 6, as captured", async () => {
     const { device, sent } = fakeBluetooth();
     assert.equal(AngryMiaoHidClient.isSupported(device), true);
+    assert.equal(GearHubHidClient.isSupported(device), false, "the AJ179 PRO driver shares 0x402C");
     const client = new AngryMiaoHidClient(device);
     const status = await client.readStatus();
     assert.equal(status.name, "Angry Miao Infinity .100");

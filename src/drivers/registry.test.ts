@@ -245,6 +245,7 @@ const NAMED_PROBES = [
   // Angry Miao is claimed by name: other brands reuse both product ids.
   { vendorId: 0x3151, productId: 0x402a, productName: "Angry Miao Infinity", collections: [collection(0xffff, 0x02)] },
   { vendorId: 0x3151, productId: 0x5007, productName: "AM INFINITY 8K MOUSE", collections: [collection(0xffff, 0x02)] },
+  { vendorId: 0x3151, productId: 0x402c, productName: "AM INFINITY BT MOUSE", collections: [collection(0xff55, 0x0202)] },
 ] as const;
 
 function claimsFor(
