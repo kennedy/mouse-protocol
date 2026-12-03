@@ -617,7 +617,7 @@ export class AngryMiaoHidClient {
       brand,
       name,
       ui: {
-        family: "gearhub",
+        family: "angry-miao",
         settingsReady: false,
         defaultDisplayName: name,
         hideAdvancedLighting: true,
@@ -746,7 +746,7 @@ export class AngryMiaoHidClient {
       brand: model.brand,
       name,
       ui: {
-        family: "gearhub",
+        family: "angry-miao",
         settingsReady: this.modelVerified,
         defaultDisplayName: name,
         hideAdvancedLighting: true,

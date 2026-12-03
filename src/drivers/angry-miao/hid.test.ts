@@ -117,6 +117,7 @@ describe("AngryMiaoHidClient", () => {
 
     const status = await client.readStatus();
     assert.equal(status.brand, "Angry Miao");
+    assert.equal(status.ui?.family, "angry-miao");
     assert.equal(status.name, "Angry Miao Infinity .100");
     assert.equal(status.batteryPercent, 100);
     assert.equal(status.batteryState, "Full");
