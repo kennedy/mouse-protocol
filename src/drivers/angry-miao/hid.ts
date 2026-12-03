@@ -17,10 +17,12 @@ import {
   AM30_RATE_ENCODE,
   AM30_RATES,
   AM30_RELAY,
+  AM30_RELAY_ATTEMPTS,
   AM30_RELAY_LENGTH,
   AM30_REPORT_ID,
   AM30_REPORT_SIZE,
   AM30_TARGET_MOUSE,
+  AM30_TARGET_NONE,
   AM30_USAGE,
   AM30_USAGE_PAGE,
   am30EncodeCommand,
@@ -205,22 +207,40 @@ export class AngryMiaoHidClient {
     return resp;
   }
 
+  /** Retries a relayed exchange, then sends `F6 00` so a failed relay does not leave the receiver stuck. */
+  private async relay<T>(exchange: () => Promise<T>): Promise<T> {
+    let failure: unknown;
+    for (let attempt = 0; attempt < AM30_RELAY_ATTEMPTS; attempt++) {
+      if (attempt > 0) await delay(100);
+      try {
+        return await exchange();
+      } catch (error) {
+        failure = error;
+      }
+    }
+    await this.rawSend([AM30_RELAY.SELECT_TARGET, AM30_TARGET_NONE]).catch(() => undefined);
+    throw failure;
+  }
+
   /** One mouse command and its reply, relayed on 2.4 GHz. */
   async command(bytes: readonly number[], opts: { echoes?: boolean } = {}): Promise<Uint8Array> {
     const echoes = opts.echoes ?? true;
+    const encoded = am30EncodeCommand(bytes);
     return this.enqueue(async () => {
       await this.open();
-      const encoded = am30EncodeCommand(bytes);
-      if (this.transport === "dongle") {
+      if (this.transport === "direct") {
+        await this.rawSend(encoded);
+        await delay(10);
+        return this.verifyReply(await this.rawRead(), bytes[0], echoes);
+      }
+      return this.relay(async () => {
         await this.prepareRelay();
         await this.rawSend(encoded);
         if (!(await this.waitReady(0))) throw new Error("The 2.4 GHz receiver never became ready to read.");
         await this.rawSend([AM30_RELAY.NOTICE_READ]);
-      } else {
-        await this.rawSend(encoded);
-      }
-      await delay(10);
-      return this.verifyReply(await this.rawRead(), bytes[0], echoes);
+        await delay(10);
+        return this.verifyReply(await this.rawRead(), bytes[0], echoes);
+      });
     });
   }
 
@@ -229,17 +249,18 @@ export class AngryMiaoHidClient {
     if (!this.modelVerified) {
       throw new Error(`Device id ${this.deviceId ?? "unknown"} is not a verified Angry Miao model; settings are read-only.`);
     }
+    const encoded = am30EncodeCommand([...cmd]);
     return this.enqueue(async () => {
       await this.open();
-      const encoded = am30EncodeCommand([...cmd]);
-      if (this.transport === "dongle") {
-        await this.prepareRelay();
-        await this.rawSend(encoded);
-        await delay(50);
-      } else {
+      if (this.transport === "direct") {
         await this.rawSend(encoded);
         await delay(10);
+        return;
       }
+      // A retry only happens before the write is sent: `prepareRelay` is the step that can fail.
+      await this.relay(() => this.prepareRelay());
+      await this.rawSend(encoded);
+      await delay(50);
     });
   }
 

@@ -37,6 +37,10 @@ export const AM30_RELAY = {
   SET_LENGTH: 0xfe,
 } as const;
 export const AM30_TARGET_MOUSE = 0x05;
+/** `F6 00` releases the receiver after a relay fails, as the vendor app does. */
+export const AM30_TARGET_NONE = 0x00;
+/** The vendor app tries a relayed command this many times, 100 ms apart. */
+export const AM30_RELAY_ATTEMPTS = 3;
 /** The vendor app sends `FE 40` before every relayed command. */
 export const AM30_RELAY_LENGTH = 0x40;
 

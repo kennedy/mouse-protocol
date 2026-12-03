@@ -506,6 +506,13 @@ describe("AngryMiaoHidClient", () => {
     assert.equal(sent.some((report) => report[0] === CMD.SET_OPTIONPARAM0 || report[0] === CMD.SET_DPI), false);
   });
 
+  it("retries an unanswered relayed command three times, then releases the receiver", async () => {
+    const { device, sent } = fakeDevice({ ids: RECEIVER });
+    await assert.rejects(new AngryMiaoHidClient(device).command([0xd6]), /not answered/);
+    assert.equal(sent.filter((report) => report[0] === 0xd6).length, 3);
+    assert.deepEqual([...sent.at(-1)!.subarray(0, 2)], [0xf6, 0x00], "F6 00 after the last try");
+  });
+
   it("reports the receiver and the mouse apart on 2.4 GHz", async () => {
     const dongle = capture("dongle-reads.json");
     const bytes = (hex: string) => [...Buffer.from(hex, "hex")];

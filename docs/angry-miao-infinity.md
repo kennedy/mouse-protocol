@@ -46,7 +46,9 @@ Fantech matcher now also rejects Angry Miao's product ids.
 
 Through the receiver the vendor app uses the Yichip relay (`F6 05`, poll
 `F7`, command, poll `F7`, `FC`) with `F6 05` and `FE 40` before every command,
-and the driver does the same. Relayed replies equal the cable reads
+and the driver does the same. Like the vendor app it tries a relayed command
+three times, 100 ms apart, and then sends `F6 00` to release the receiver. A
+write is only retried before it is sent. Relayed replies equal the cable reads
 byte for byte. The receiver has no battery of its own: it charges a spare,
 hot-swappable mouse battery. `F7` byte 10 is that spare's charge (1-100;
 the vendor app reads 100 as full, lower as charging, 0 as no battery). `F7`
