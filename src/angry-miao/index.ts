@@ -78,19 +78,20 @@ export const AM30_GET_PROFILE = 0x85;
 export const AM30_SET_PROFILE = 0x05;
 export const AM30_PROFILE_COUNT = 2;
 
-/** SoC firmware codes (`80`, LE16) and the versions the vendor app shows for them. */
-const AM30_SOC_VERSIONS: Readonly<Record<number, string>> = {
-  0x0317: "1.1.0",
-  0x0318: "1.1.1",
-  0x0319: "1.1.2",
-  0x0320: "1.1.3",
-  0x0321: "1.1.4",
-};
+/** USB firmware read (`AD`): bytes 1-2, LE16. The SoC version is GearHub's `80`. */
+export const AM30_GET_USB_VERSION = 0xad;
 
-/** The vendor's version for a known SoC code, else the raw code. */
-export function am30FirmwareLabel(code: number): string {
-  const version = AM30_SOC_VERSIONS[code];
-  return version ? `v${version}` : `0x${code.toString(16).padStart(4, "0")}`;
+const hexCode = (code: number) => `0x${code.toString(16).padStart(4, "0")}`;
+
+/**
+ * Raw firmware codes. The vendor app's names for them (SoC 0x0318 = 1.1.1,
+ * package 1.6) come from a table on its server, so they are not repeated here.
+ */
+export function am30FirmwareLabels(usbCode: number | null, socCode: number | null): string[] {
+  return [
+    ...(socCode === null ? [] : [`SoC ${hexCode(socCode)}`]),
+    ...(usbCode === null ? [] : [`USB ${hexCode(usbCode)}`]),
+  ];
 }
 
 export type Am30ChargeState = "Discharging" | "Charging" | "Full" | "Unknown";

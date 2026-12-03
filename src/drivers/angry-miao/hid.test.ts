@@ -96,6 +96,8 @@ describe("AngryMiaoHidClient", () => {
       [0xd6]: [0xd6, 0x02, 0x01, 0x64, 0, 0, 0, 0x29],
       // Blast Mode read on the cable: off.
       [0xe2]: [0xe2, 0, 0, 0, 0, 0, 0, 0x1d],
+      // USB firmware read on the cable: 0x0101.
+      [0xad]: [0xad, 0x01, 0x01, 0, 0, 0, 0, 0x52],
     } });
     const client = new AngryMiaoHidClient(device);
     assert.equal(await client.getDeviceId(), 2222);
@@ -120,7 +122,7 @@ describe("AngryMiaoHidClient", () => {
     assert.equal(status.ui?.hideAdvancedLighting, true, "the light shows once, in the Lighting tab");
     assert.equal(status.liftOffDistance, "Medium", "PAW3950 index 1 is the middle stop");
     assert.equal(status.connectionDetail, "USB");
-    assert.deepEqual(status.firmware, ["v1.1.1", "PixArt PAW3950"], "SoC 0x0318 is what the vendor app calls 1.1.1");
+    assert.deepEqual(status.firmware, ["SoC 0x0318", "USB 0x0101", "PixArt PAW3950"], "raw codes, not GearHub's v3.24");
     assert.equal(status.supportedPollingRates.at(-1), 8000);
     assert.deepEqual(client.getDebounceOptions(), [0, 5, 10, 15, 20, 25, 30]);
     assert.equal(client.getDebounceMaxMs(), 30);

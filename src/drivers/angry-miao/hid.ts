@@ -25,6 +25,7 @@ import {
   AM30_GET_BATTERY,
   AM30_GET_BLAST_MODE,
   AM30_GET_PROFILE,
+  AM30_GET_USB_VERSION,
   AM30_OPT0_DEBOUNCE_24G,
   AM30_OPT0_DEBOUNCE_BT,
   AM30_OPT0_FLAG_RIPPLE,
@@ -49,7 +50,7 @@ import {
   am30DecodeReceiverLight,
   am30EncodeButtonAction,
   am30EncodeReceiverLight,
-  am30FirmwareLabel,
+  am30FirmwareLabels,
   ANGRY_MIAO_INFINITY_PROFILE,
   ANGRY_MIAO_PRODUCTS,
   ANGRY_MIAO_PROFILES,
@@ -416,6 +417,12 @@ export class AngryMiaoHidClient extends GearHubHidClient {
     try {
       turboMode = this.blastMode ?? (await this.command([AM30_GET_BLAST_MODE]))[1] === 1;
     } catch { /* Optional: the switch stays hidden. */ }
+    let usbCode: number | null = null;
+    try {
+      const reply = await this.command([AM30_GET_USB_VERSION]);
+      usbCode = reply[1] | (reply[2] << 8);
+    } catch { /* Optional: the package version needs it. */ }
+    const firmware = am30FirmwareLabels(usbCode, this.firmwareCode || null);
     let receiverLight: MouseLighting | undefined;
     if (this.transport === "dongle") {
       try { receiverLight = await this.readReceiverLight(); } catch { /* Optional: the zone stays hidden. */ }
@@ -434,7 +441,7 @@ export class AngryMiaoHidClient extends GearHubHidClient {
       dpiStageColors: status.dpiStageColors?.slice(0, count),
       activeProfile: profile === null ? null : profile + 1,
       ...(profile !== null ? { profileCount: AM30_PROFILE_COUNT } : {}),
-      ...(this.firmwareCode ? { firmware: [am30FirmwareLabel(this.firmwareCode), ...(status.firmware ?? []).slice(1)] } : {}),
+      ...(firmware.length > 0 ? { firmware: [...firmware, ...(status.firmware ?? []).slice(-1)] } : {}),
       batteryPercent: battery.percent,
       batteryState: battery.state,
       ...(opt0 ? {
