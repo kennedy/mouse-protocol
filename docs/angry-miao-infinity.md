@@ -9,8 +9,9 @@ the brand's settings layout from `src/angry-miao/`. GET_USB_VERSION device id
 ## Evidence
 
 Windows 11, PixArt PAW3950. Mouse firmware: USB `0x0101` and SoC `0x0318`,
-which the vendor app shows as 1.0.3 and 1.1.1 (OpenMouse formats `0x0318` as
-v3.24). Receiver firmware: USB 1.0.7, RF 1.0.8, LED 1.0.5. Each capture in
+which the vendor app shows as 1.0.3 and 1.1.1. OpenMouse shows SoC codes
+`0x0317`-`0x0321` with the vendor's names (1.1.0-1.1.4) and any other code
+raw. Receiver firmware: USB 1.0.7, RF 1.0.8, LED 1.0.5. Each capture in
 `captures/angry-miao-infinity/` records these versions. The captures hold full
 64-byte reports only. They contain no HID paths, serial numbers or vendor
 files.
@@ -137,7 +138,7 @@ Commands are the request byte; writes have no reply and are verified with the ma
 | Receiver light | Done (hardware) | `87`/`07`, `88`/`08` (above) | — |
 | Mouse battery and charge state | Done (hardware) | `D6` bytes 1-3 | — |
 | Receiver battery | Captured | `F7` byte 2 percent, byte 3 probably charging | Show as a receiver battery once byte 3 is confirmed |
-| Onboard profiles (2) | Captured | `05 <profile> <count>`, confirm with `85` byte 1, then the app sends `62 00` and re-reads | Add OpenMouse's profile switcher; re-read `D3`/`D4`/`D0` after a switch |
+| Onboard profiles (2) | Done (tests) | `85` byte 1 is read before `D0`, which takes the profile; `D3`/`D4`/`54` carry no profile byte. Switch: `05 <profile> 02`, confirm with `85`, then `62 00` as the vendor app sends | Switch on hardware and check that `D3`/`D4`/`D0` follow the profile |
 | Receiver pairing | Needs capture | — | Capture the app's pairing flow on the receiver |
 | Clear Bluetooth pairings | Captured (app code) | `61` | Only with Bluetooth support |
 | Import / export configuration | Not planned | app file format, not a device command | — |

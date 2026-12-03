@@ -24,6 +24,7 @@ import {
   AM30_DEFAULT_BUTTON_MAPPINGS,
   AM30_GET_BATTERY,
   AM30_GET_BLAST_MODE,
+  AM30_GET_PROFILE,
   AM30_OPT0_DEBOUNCE_24G,
   AM30_OPT0_DEBOUNCE_BT,
   AM30_OPT0_FLAG_RIPPLE,
@@ -31,12 +32,14 @@ import {
   AM30_OPT0_LIGHT_COLOR,
   AM30_OPT0_LIGHT_COLOR_2,
   AM30_OPT0_MOTION_SYNC,
+  AM30_PROFILE_COUNT,
   AM30_RECEIVER_BRIGHTNESS,
   AM30_RECEIVER_GET_LIGHT,
   AM30_RECEIVER_GET_LIGHT_SWITCH,
   AM30_RECEIVER_SET_LIGHT_SWITCH,
   AM30_RECEIVER_SPEEDS,
   AM30_SET_BLAST_MODE,
+  AM30_SET_PROFILE,
   AM30_SLEEP_NEVER,
   AM30_SLEEP_OPTIONS,
   am30DebounceGear,
@@ -46,6 +49,7 @@ import {
   am30DecodeReceiverLight,
   am30EncodeButtonAction,
   am30EncodeReceiverLight,
+  am30FirmwareLabel,
   ANGRY_MIAO_INFINITY_PROFILE,
   ANGRY_MIAO_PRODUCTS,
   ANGRY_MIAO_PROFILES,
@@ -73,6 +77,8 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   private lastKeyMatrix: Uint8Array | null = null;
   /** `D4` byte 3: how many stages the DPI button cycles through. */
   private dpiCount: number = GEARHUB_MAX_DPI_STAGES;
+  /** `80` reply from the last status read. */
+  private firmwareCode: number | null = null;
 
   constructor(device: HIDDevice) {
     super(device, ANGRY_MIAO_PRODUCTS);
@@ -96,6 +102,36 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   override async getKeyMatrix(profile = 0): Promise<Uint8Array> {
     this.lastKeyMatrix = await super.getKeyMatrix(profile);
     return this.lastKeyMatrix;
+  }
+
+  override async getFirmwareVersion(): Promise<number> {
+    this.firmwareCode = await super.getFirmwareVersion();
+    return this.firmwareCode;
+  }
+
+  /** Active onboard profile, 0-based, or null when `85` is not answered. */
+  private async readProfile(): Promise<number | null> {
+    const active = (await this.command([AM30_GET_PROFILE]))[1];
+    return active < AM30_PROFILE_COUNT ? active : null;
+  }
+
+  /** 1-based. The vendor app confirms with `85`, then always turns Blast Mode off. */
+  async setProfile(profile: number): Promise<number> {
+    if (!Number.isInteger(profile) || profile < 1 || profile > AM30_PROFILE_COUNT) {
+      throw new Error(`The Angry Miao Infinity has onboard profiles 1 to ${AM30_PROFILE_COUNT}.`);
+    }
+    await this.sendWrite(Uint8Array.from([AM30_SET_PROFILE, profile - 1, AM30_PROFILE_COUNT]));
+    let active: number | null = null;
+    for (let attempt = 0; attempt < 3 && active !== profile - 1; attempt++) {
+      if (attempt > 0) await delay(100);
+      active = await this.readProfile();
+    }
+    if (active !== profile - 1) {
+      throw new Error(`The mouse stayed on profile ${active === null ? "unknown" : active + 1}.`);
+    }
+    this.currentProfile = active;
+    await this.setTurboMode(false);
+    return profile;
   }
 
   override getButtonOptions(): string[] {
@@ -127,7 +163,8 @@ export class AngryMiaoHidClient extends GearHubHidClient {
 
   /** All eight stage slots; stages past the count keep their values for when it grows again. */
   override async getDpi(): Promise<{ stages: GearHubDpiStage[]; activeIndex: number; count: number }> {
-    const resp = await this.command([CMD.GET_DPI, this.currentProfile]);
+    // No profile byte: `D4` answers for the active profile, as the vendor app reads it.
+    const resp = await this.command([CMD.GET_DPI]);
     const count = Math.min(resp[3], GEARHUB_MAX_DPI_STAGES);
     if (count === 0) throw new Error("The Angry Miao Infinity reported no DPI stages.");
     const stages: GearHubDpiStage[] = [];
@@ -146,7 +183,7 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   /** `54`: the whole eight-stage table with the active stage and the count. */
   private async writeStageTable(stages: GearHubDpiStage[], active: number, count: number): Promise<void> {
     const cmd = new Uint8Array(GEARHUB_REPORT_SIZE);
-    cmd.set([CMD.SET_DPI, this.currentProfile, active, count]);
+    cmd.set([CMD.SET_DPI, 0, active, count]);
     stages.forEach((stage, i) => {
       cmd.set([stage.x & 0xff, stage.x >> 8], DPI_X_OFFSET + i * 2);
       cmd.set([stage.y & 0xff, stage.y >> 8], DPI_Y_OFFSET + i * 2);
@@ -359,6 +396,11 @@ export class AngryMiaoHidClient extends GearHubHidClient {
 
   override async readStatus(): Promise<MouseStatus> {
     this.lastKeyMatrix = null;
+    this.firmwareCode = null;
+    // Read first: `D0` and `50` take the profile index.
+    let profile: number | null = null;
+    try { profile = await this.readProfile(); } catch { /* Optional: the profile selector stays hidden. */ }
+    if (profile !== null) this.currentProfile = profile;
     const status = await super.readStatus();
     const opt0 = this.lastOptionParam0;
     const matrix = this.lastKeyMatrix as Uint8Array | null;
@@ -390,6 +432,9 @@ export class AngryMiaoHidClient extends GearHubHidClient {
       },
       dpiStages: status.dpiStages?.slice(0, count),
       dpiStageColors: status.dpiStageColors?.slice(0, count),
+      activeProfile: profile === null ? null : profile + 1,
+      ...(profile !== null ? { profileCount: AM30_PROFILE_COUNT } : {}),
+      ...(this.firmwareCode ? { firmware: [am30FirmwareLabel(this.firmwareCode), ...(status.firmware ?? []).slice(1)] } : {}),
       batteryPercent: battery.percent,
       batteryState: battery.state,
       ...(opt0 ? {

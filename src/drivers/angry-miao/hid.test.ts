@@ -120,7 +120,7 @@ describe("AngryMiaoHidClient", () => {
     assert.equal(status.ui?.hideAdvancedLighting, true, "the light shows once, in the Lighting tab");
     assert.equal(status.liftOffDistance, "Medium", "PAW3950 index 1 is the middle stop");
     assert.equal(status.connectionDetail, "USB");
-    assert.deepEqual(status.firmware, ["v3.24", "PixArt PAW3950"]);
+    assert.deepEqual(status.firmware, ["v1.1.1", "PixArt PAW3950"], "SoC 0x0318 is what the vendor app calls 1.1.1");
     assert.equal(status.supportedPollingRates.at(-1), 8000);
     assert.deepEqual(client.getDebounceOptions(), [0, 5, 10, 15, 20, 25, 30]);
     assert.equal(client.getDebounceMaxMs(), 30);
@@ -331,6 +331,49 @@ describe("AngryMiaoHidClient", () => {
     const write = lastDpiWrite();
     assert.deepEqual([write[8 + 14], write[8 + 15], write[24 + 14], write[24 + 15]], [0x20, 0x03, 0x20, 0x03]);
     assert.deepEqual([...write.subarray(40 + 21, 40 + 24)], [0xff, 0, 0]);
+  });
+
+  it("reads and switches the onboard profile the way the vendor app does", async () => {
+    const reads = capture("cable-reads.json");
+    const bytes = (key: string) => [...Buffer.from(reads.replies[key], "hex"), ...new Array(64).fill(0)].slice(0, 64);
+    const profileReply = [0x85, 1, 0, 0, 0, 0, 0, 0x79];
+    const { device, sent } = fakeDevice({ ids: WIRED, replies: {
+      [CMD.GET_DPI]: bytes("dpi"),
+      [CMD.GET_OPTIONPARAM0]: bytes("option0"),
+      [CMD.GET_KEYMATRIX]: bytes("keyMatrix"),
+      [0x85]: profileReply,
+    } });
+    const client = new AngryMiaoHidClient(device);
+    const status = await client.readStatus();
+    assert.equal(status.profileCount, 2);
+    assert.equal(status.activeProfile, 2, "85 byte 1 = 1 is the second profile");
+    assert.equal(sent.find((report) => report[0] === CMD.GET_KEYMATRIX)![1], 1, "the key map is read for the active profile");
+    assert.equal(sent.find((report) => report[0] === CMD.GET_DPI)![1], 0, "D4 carries no profile byte");
+    await client.setButtonMapping("Back", "Forward");
+    assert.equal(sent.filter((report) => report[0] === CMD.SET_KEYMATRIX).at(-1)![1], 1);
+
+    // Captured: to profile 0 is `05 00 02 ... F8`, then the app sends `62 00`.
+    profileReply[1] = 0;
+    assert.equal(await client.setProfile(1), 1);
+    const switchAt = sent.findLastIndex((report) => report[0] === 0x05);
+    assert.deepEqual([...sent[switchAt].subarray(0, 8)], [0x05, 0, 2, 0, 0, 0, 0, 0xf8]);
+    assert.equal(sent[switchAt + 1][0], 0x85, "confirmed with 85");
+    assert.deepEqual([...sent.at(-1)!.subarray(0, 2)], [0x62, 0], "Blast Mode off, as the vendor app does");
+    assert.equal((await client.readStatus()).turboMode, false);
+
+    await assert.rejects(client.setProfile(2), /stayed on profile 1/);
+    await assert.rejects(client.setProfile(3), /profiles 1 to 2/);
+  });
+
+  it("hides the profile selector when 85 is not answered", async () => {
+    const reads = capture("cable-reads.json");
+    const { device } = fakeDevice({ ids: WIRED, replies: {
+      [CMD.GET_DPI]: [...Buffer.from(reads.replies.dpi, "hex")],
+      [CMD.GET_OPTIONPARAM0]: [...Buffer.from(reads.replies.option0, "hex")],
+    } });
+    const status = await new AngryMiaoHidClient(device).readStatus();
+    assert.equal(status.activeProfile, null);
+    assert.equal(status.profileCount, undefined);
   });
 
   it("reads never-sleep and an off-table debounce byte", async () => {

@@ -73,6 +73,26 @@ export const AM30_GET_BATTERY = 0xd6;
 export const AM30_GET_BLAST_MODE = 0xe2;
 export const AM30_SET_BLAST_MODE = 0x62;
 
+/** Onboard profiles: read `85` byte 1 (active, 0-based), switch with `05 <profile> <count>`. */
+export const AM30_GET_PROFILE = 0x85;
+export const AM30_SET_PROFILE = 0x05;
+export const AM30_PROFILE_COUNT = 2;
+
+/** SoC firmware codes (`80`, LE16) and the versions the vendor app shows for them. */
+const AM30_SOC_VERSIONS: Readonly<Record<number, string>> = {
+  0x0317: "1.1.0",
+  0x0318: "1.1.1",
+  0x0319: "1.1.2",
+  0x0320: "1.1.3",
+  0x0321: "1.1.4",
+};
+
+/** The vendor's version for a known SoC code, else the raw code. */
+export function am30FirmwareLabel(code: number): string {
+  const version = AM30_SOC_VERSIONS[code];
+  return version ? `v${version}` : `0x${code.toString(16).padStart(4, "0")}`;
+}
+
 export type Am30ChargeState = "Discharging" | "Charging" | "Full" | "Unknown";
 
 /** Byte 1 is 0 on battery, 1 charging, 2 full, as the vendor app reads it. */
