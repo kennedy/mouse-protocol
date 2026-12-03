@@ -138,7 +138,7 @@ Commands are the request byte; writes have no reply and are verified with the ma
 | Receiver light | Done (hardware) | `87`/`07`, `88`/`08` (above) | — |
 | Mouse battery and charge state | Done (hardware) | `D6` bytes 1-3 | — |
 | Receiver battery | Captured | `F7` byte 2 percent, byte 3 probably charging | Show as a receiver battery once byte 3 is confirmed |
-| Onboard profiles (2) | Done (tests) | `85` byte 1 is read before `D0`, which takes the profile; `D3`/`D4`/`54` carry no profile byte. Switch: `05 <profile> 02`, confirm with `85`, then `62 00` as the vendor app sends | Switch on hardware and check that `D3`/`D4`/`D0` follow the profile |
+| Onboard profiles (2) | Done (hardware) | `85` byte 1 is read before `D0`, which takes the profile; `D3`/`D4`/`54` carry no profile byte. Switch: `05 <profile> 02`, confirm with `85`, then `62 00` as the vendor app sends. After a switch `D3` byte 8 follows the profile | Profile 2 read the same `D3`/`D4`/`D0` as profile 1 (apart from `D3` byte 8); change one setting on profile 2 to prove each profile stores its own |
 | Receiver pairing | Needs capture | — | Capture the app's pairing flow on the receiver |
 | Clear Bluetooth pairings | Captured (app code) | `61` | Only with Bluetooth support |
 | Import / export configuration | Not planned | app file format, not a device command | — |
