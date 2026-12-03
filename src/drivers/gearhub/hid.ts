@@ -108,13 +108,9 @@ export class GearHubHidClient {
   currentProfile = 0;
 
   /** What the product id tells us before we connect: the transport. */
-  protected readonly transportEntry: GearHubTransport | undefined;
+  private readonly transportEntry: GearHubTransport | undefined;
   /** Model identity, resolved from the device id on the first readStatus(). */
-  protected resolvedProfile: GearHubProfile | null = null;
-  /** The OPTIONPARAM0 block from the last readStatus(), for subclasses. */
-  protected lastOptionParam0: Uint8Array | null = null;
-  /** GearHub's writer sets OPTIONPARAM0 bytes 17/18 to 255/8; subclasses may keep them as read. */
-  protected stampOptionParam0Header = true;
+  private resolvedProfile: GearHubProfile | null = null;
 
   private targetSelected = false;
 
@@ -126,15 +122,15 @@ export class GearHubHidClient {
    */
   private queue: Promise<unknown> = Promise.resolve();
 
-  protected enqueue<T>(task: () => Promise<T>): Promise<T> {
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
     const run = this.queue.then(task, task);
     this.queue = run.catch(() => undefined);
     return run;
   }
 
-  constructor(device: HIDDevice, products: ReadonlyMap<number, GearHubTransport> = GEARHUB_PRODUCTS) {
+  constructor(device: HIDDevice) {
     this.device = device;
-    this.transportEntry = products.get(device.productId);
+    this.transportEntry = GEARHUB_PRODUCTS.get(device.productId);
   }
 
   static isSupported(device: HIDDevice): boolean {
@@ -185,7 +181,7 @@ export class GearHubHidClient {
   // Raw feature-report I/O
   // ---------------------------------------------------------------------------
 
-  protected async rawSend(bytes: readonly number[] | Uint8Array): Promise<void> {
+  private async rawSend(bytes: readonly number[] | Uint8Array): Promise<void> {
     const buf = new Uint8Array(GEARHUB_REPORT_SIZE);
     buf.set(
       bytes instanceof Uint8Array
@@ -195,7 +191,7 @@ export class GearHubHidClient {
     await this.device.sendFeatureReport(GEARHUB_REPORT_ID, buf);
   }
 
-  protected async rawRead(): Promise<Uint8Array> {
+  private async rawRead(): Promise<Uint8Array> {
     const view = await this.device.receiveFeatureReport(GEARHUB_REPORT_ID);
     return new Uint8Array(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength));
   }
@@ -245,20 +241,6 @@ export class GearHubHidClient {
     return false;
   }
 
-  /** Select the mouse and wait until the receiver takes a command. */
-  private async prepareRelay(): Promise<void> {
-    const length = this.transportEntry?.relayLength;
-    if (length !== undefined) this.targetSelected = false;
-    await this.selectMouse();
-    if (!(await this.waitReady("send"))) {
-      throw new Error("The 2.4 GHz receiver never became ready to send.");
-    }
-    if (length !== undefined) {
-      await this.rawSend([DONGLE_CMD.SET_LENGTH, length]);
-      await delay(10);
-    }
-  }
-
   // ---------------------------------------------------------------------------
   // Command exchange
   // ---------------------------------------------------------------------------
@@ -288,7 +270,10 @@ export class GearHubHidClient {
       return this.verifyReply(await this.rawRead(), bytes[0], echoes);
     }
 
-    await this.prepareRelay();
+    await this.selectMouse();
+    if (!(await this.waitReady("send"))) {
+      throw new Error("The 2.4 GHz receiver never became ready to send.");
+    }
     await this.rawSend(encoded);
     if (!(await this.waitReady("read"))) {
       throw new Error("The 2.4 GHz receiver never became ready to read.");
@@ -370,7 +355,7 @@ export class GearHubHidClient {
     });
   }
 
-  protected verifyReply(resp: Uint8Array, cmd: number, echoes: boolean): Uint8Array {
+  private verifyReply(resp: Uint8Array, cmd: number, echoes: boolean): Uint8Array {
     if (resp.length < GEARHUB_REPORT_SIZE) {
       throw new Error(
         `GearHub command 0x${cmd.toString(16)} returned ${resp.length} bytes, expected ${GEARHUB_REPORT_SIZE}.`,
@@ -395,11 +380,6 @@ export class GearHubHidClient {
   async getDeviceId(): Promise<number> {
     const resp = await this.command([CMD.GET_USB_VERSION]);
     return (resp[1] | (resp[2] << 8) | (resp[3] << 16) | (resp[4] << 24)) >>> 0;
-  }
-
-  /** The model profile for a device id; brand drivers resolve their own catalog. */
-  protected profileFor(deviceId: number): GearHubProfile {
-    return gearHubProfileFor(deviceId);
   }
 
   /** Firmware revision: byte 2 high, byte 1 low. M5 Pro answers 0x0303. */
@@ -465,20 +445,18 @@ export class GearHubHidClient {
    * byte not in `overrides` is carried over from the current read. Bytes
    * 17/18 are stamped the way GearHub's own writer stamps them.
    */
-  protected async patchOptionParam0(
-    overrides: Record<number, number | ((current: number, block: Uint8Array) => number)>,
+  private async patchOptionParam0(
+    overrides: Record<number, number | ((current: number) => number)>,
   ): Promise<void> {
     const current = await this.getOptionParam0();
     const block = new Uint8Array(GEARHUB_REPORT_SIZE);
     block.set(current.subarray(8, GEARHUB_REPORT_SIZE), 8);
     block[0] = CMD.SET_OPTIONPARAM0;
-    if (this.stampOptionParam0Header) {
-      block[17] = 255;
-      block[18] = 8;
-    }
+    block[17] = 255;
+    block[18] = 8;
     for (const [offset, value] of Object.entries(overrides)) {
       const i = Number(offset);
-      block[i] = (typeof value === "function" ? value(current[i], current) : value) & 0xff;
+      block[i] = (typeof value === "function" ? value(current[i]) : value) & 0xff;
     }
     await this.sendWrite(block);
   }
@@ -690,7 +668,7 @@ export class GearHubHidClient {
   }
 
   /** A write takes the same relay path as a read, minus the read-back. */
-  protected async sendWrite(cmd: Uint8Array): Promise<void> {
+  private async sendWrite(cmd: Uint8Array): Promise<void> {
     return this.enqueue(() => this.writeThrough(cmd));
   }
 
@@ -707,7 +685,10 @@ export class GearHubHidClient {
       await delay(10);
       return;
     }
-    await this.prepareRelay();
+    await this.selectMouse();
+    if (!(await this.waitReady("send"))) {
+      throw new Error("The 2.4 GHz receiver never became ready to send.");
+    }
     await this.rawSend(encoded);
     await delay(50);
   }
@@ -751,7 +732,7 @@ export class GearHubHidClient {
     } catch {
       deviceId = null;
     }
-    this.resolvedProfile = deviceId !== null ? this.profileFor(deviceId) : null;
+    this.resolvedProfile = deviceId !== null ? gearHubProfileFor(deviceId) : null;
     const profile = this.resolvedProfile ?? GEARHUB_FALLBACK_PROFILE;
     const displayName = `${profile.brand} ${profile.model}`;
 
@@ -782,7 +763,6 @@ export class GearHubHidClient {
     let angleSnapping: boolean | null = null;
     let rippleControl: boolean | null = null;
     let sleepTimeout: number | null = null;
-    this.lastOptionParam0 = opt0Result.status === "fulfilled" ? opt0Result.value : null;
     if (opt0Result.status === "fulfilled") {
       const opt0 = opt0Result.value;
       pollingRateHz = REPORT_RATE_DECODE[opt0[OPT0_REPORT_RATE]] ?? pollingRateHz;
