@@ -67,7 +67,7 @@ const RECEIVER_EFFECTS: readonly MouseLightingMode[] = [
 ];
 
 /**
- * Angry Miao Infinity (AM30). The mouse speaks GearHub-V5, so the GearHub
+ * Angry Miao Infinity (AM30). The mouse speaks the Yichip protocol, so the shared
  * driver does the I/O and the relay. This client applies Angry Miao's settings
  * layout (`@openmouse/protocol/angry-miao`) and adds the battery read, motion
  * sync, Blast Mode, the mouse light and the receiver light.

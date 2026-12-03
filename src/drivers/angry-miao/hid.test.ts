@@ -71,7 +71,7 @@ function fakeDevice(options: {
 }
 
 describe("AngryMiaoHidClient", () => {
-  it("claims the cable and receiver product ids, which GearHub and Fantech leave alone", () => {
+  it("claims the cable and receiver product ids, which the shared driver and Fantech leave alone", () => {
     for (const ids of [WIRED, RECEIVER]) {
       const { device } = fakeDevice({ ids });
       assert.equal(AngryMiaoHidClient.isSupported(device), true);

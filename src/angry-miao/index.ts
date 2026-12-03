@@ -1,5 +1,5 @@
 /**
- * Angry Miao Infinity mouse (model AM30). It speaks the GearHub-V5 block
+ * Angry Miao Infinity mouse (model AM30). It speaks the Yichip (VID 0x3151) block
  * protocol, re-exported below, with OPTIONPARAM0 conventions and receiver
  * commands of its own. The Angry Miao driver (`src/drivers/angry-miao/`)
  * applies them to this brand's product ids only.
@@ -219,7 +219,7 @@ export const AM30_DEFAULT_BUTTON_MAPPINGS: Readonly<Record<string, string>> = {
   "Scroll Down": "Scroll Down",
 };
 
-/** A GearHub-V5 profile for an Angry Miao mouse. */
+/** A Yichip-protocol profile for an Angry Miao mouse. */
 export interface AngryMiaoProfile extends GearHubProfile {
   brand: "Angry Miao";
 }
@@ -257,7 +257,7 @@ export const ANGRY_MIAO_PROFILES: ReadonlyMap<number, AngryMiaoProfile> = new Ma
 ]);
 
 /**
- * Transport by product id. The receiver relay matches GearHub's, plus the
+ * Transport by product id. The receiver relay matches the shared driver's, plus the
  * vendor app's `F6 05` and `FE 40` before every command.
  */
 export const ANGRY_MIAO_PRODUCTS: ReadonlyMap<number, GearHubTransport> = new Map([

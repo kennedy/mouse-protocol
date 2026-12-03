@@ -1,10 +1,12 @@
 # Angry Miao Infinity
 
 The Angry Miao Infinity (model AM30, sold as "AM Infinity") speaks the
-GearHub-V5 protocol. `AngryMiaoHidClient` (`src/drivers/angry-miao/hid.ts`)
-extends the GearHub driver, claims only Angry Miao's product ids, and applies
-the brand's settings layout from `src/angry-miao/`. GET_USB_VERSION device id
-**2222** (`0x08AE`) names the model. No other GearHub model changes.
+Yichip protocol: vendor ID 0x3151 belongs to Yichip, which makes the SoC.
+`AngryMiaoHidClient` (`src/drivers/angry-miao/hid.ts`) extends the shared
+Yichip driver (`src/drivers/gearhub/`, named after the GearHub-V5 web tool),
+claims only Angry Miao's product ids, and applies the brand's settings layout
+from `src/angry-miao/`. GET_USB_VERSION device id **2222** (`0x08AE`) names
+the model. No other model on the shared driver changes.
 
 ## Evidence
 
@@ -38,10 +40,10 @@ Before this change, 0x402A matched only the Fantech driver, and OpenMouse
 reported "Fantech command 144 was not answered (all-zero response)". The
 Fantech matcher now also rejects Angry Miao's product ids.
 
-Through the receiver the vendor app uses the GearHub relay (`F6 05`, poll
+Through the receiver the vendor app uses the Yichip relay (`F6 05`, poll
 `F7`, command, poll `F7`, `FC`) with `F6 05` and `FE 40` before every command.
-The receiver's catalog entry sets `relayLength: 0x40`, a GearHub transport
-option that turns that on; other GearHub receivers are unchanged. Relayed replies equal the cable reads
+The receiver's catalog entry sets `relayLength: 0x40`, a shared driver
+transport option that turns that on; other receivers are unchanged. Relayed replies equal the cable reads
 byte for byte. The receiver has no battery of its own: it charges a spare,
 hot-swappable mouse battery. `F7` byte 10 is that spare's charge (1-100;
 the vendor app reads 100 as full, lower as charging, 0 as no battery). `F7`
@@ -53,7 +55,7 @@ byte 2 mirrors the battery in the mouse, which is `D6` byte 3.
   stage count (1 to 8) is `D4` byte 3. A write always carries all eight
   stages, so stages past the count keep their values; a slot that reads 0
   is filled with 800 DPI, red, as the vendor app fills it.
-- Polling: 125 to 8000 Hz, with the GearHub rate codes.
+- Polling: 125 to 8000 Hz, with the shared driver's rate codes.
 - Debounce is one slider with stops 30, 25, 20, 15, 10, 5 and 0 ms. The raw
   byte for a stop depends on the rate:
 
@@ -71,10 +73,10 @@ byte 2 mirrors the battery in the mouse, which is `D6` byte 3.
   at bytes 40-41. `0xFFFF` means never. Presets: 15 s, 30 s, 1 min, 10 min,
   30 min, 1 h, never. A write changes only the current link's timer, as the
   vendor app does.
-- Ripple control is byte 12 = 1 (GearHub uses bit 2). Angle snapping is byte
+- Ripple control is byte 12 = 1 (the shared driver uses bit 2). Angle snapping is byte
   53. Lift-off Low, Medium and High are 0, 1 and 2 in byte 52.
-- Settings writes keep bytes 17 and 18 as read. GearHub's writer sets them to
-  255 and 8.
+- Settings writes keep bytes 17 and 18 as read. The shared driver's writer
+  sets them to 255 and 8.
 - Buttons: Left, Right, Middle, Back (slot 4), Forward (slot 3), Scroll Up
   (slot 14) and Scroll Down (slot 15). Slot 5 reads DPI Loop, but the mouse
   has no DPI button, so it is not offered. Slots 12 and 13 hold a second
@@ -181,4 +183,4 @@ measured.
 
 Run `npm run check`. The tests decode the captured replies, send each captured
 change through the driver and compare all 64 bytes with the vendor app's write,
-and check that the other GearHub models keep their behaviour.
+and check that the other models on the shared driver keep their behaviour.

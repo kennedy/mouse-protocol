@@ -55,7 +55,7 @@ it("decodes and encodes the receiver light the way the vendor app does", () => {
   assert.throws(() => am30EncodeReceiverLight({ effect: 2, speed: 1, brightness: 40, color: "#ffffff" }));
 });
 
-it("keeps the AM30 out of the shared GearHub catalog", () => {
+it("keeps the AM30 out of the shared catalog", () => {
   assert.equal(GEARHUB_DEVICE_PROFILES.has(2222), false);
   assert.equal(GEARHUB_PRODUCTS.has(0x402a), false);
 });
