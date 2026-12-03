@@ -86,8 +86,8 @@ The receiver answers some commands itself, with no relay:
 
 ## Settings
 
-The manual lists 50 to 30000 DPI, eight DPI stages and 125 to 8000 Hz polling.
-The values the mouse reports match.
+The mouse supports 50 to 30000 DPI in up to 8 stages, and polling rates from
+125 to 8000 Hz.
 
 ### Main settings (`D3`)
 
