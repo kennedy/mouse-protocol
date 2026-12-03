@@ -1,6 +1,7 @@
 import type { MouseLighting, MouseLightingMode, MouseStatus } from "../mouse-types.ts";
 import {
   CMD,
+  DONGLE_CMD,
   DPI_RGB_OFFSET,
   DPI_X_OFFSET,
   DPI_Y_OFFSET,
@@ -48,6 +49,7 @@ import {
   am30DecodeBattery,
   am30DecodeButtonAction,
   am30DecodeReceiverLight,
+  am30DecodeSpareBattery,
   am30EncodeButtonAction,
   am30EncodeReceiverLight,
   am30FirmwareLabels,
@@ -355,6 +357,16 @@ export class AngryMiaoHidClient extends GearHubHidClient {
     });
   }
 
+  /** Raw `F7` status reply, which carries no checksum and no echo byte. */
+  private readReceiverStatus(): Promise<Uint8Array> {
+    return this.enqueue(async () => {
+      await this.open();
+      await this.rawSend([DONGLE_CMD.GET_STATUS]);
+      await delay(10);
+      return this.rawRead();
+    });
+  }
+
   private async readReceiverLight(): Promise<MouseLighting> {
     const light = await this.receiverCommand(encodeCommand([AM30_RECEIVER_GET_LIGHT]), true);
     const power = await this.receiverCommand(encodeCommand([AM30_RECEIVER_GET_LIGHT_SWITCH]), true);
@@ -410,7 +422,7 @@ export class AngryMiaoHidClient extends GearHubHidClient {
     ]));
     const count = this.dpiCount;
 
-    // GearHub's status battery byte (F7 byte 2) can lag; the mouse reports its own through D6.
+    // F7 byte 2 mirrors the mouse battery through the receiver; D6 reads it from the mouse itself.
     let battery: ReturnType<typeof am30DecodeBattery> = { percent: null, state: "Unknown" };
     try { battery = am30DecodeBattery(await this.command([AM30_GET_BATTERY])); } catch { /* Optional. */ }
     let turboMode: boolean | undefined;
@@ -424,8 +436,10 @@ export class AngryMiaoHidClient extends GearHubHidClient {
     } catch { /* Optional: the package version needs it. */ }
     const firmware = am30FirmwareLabels(usbCode, this.firmwareCode || null);
     let receiverLight: MouseLighting | undefined;
+    let spareBattery: ReturnType<typeof am30DecodeSpareBattery> = null;
     if (this.transport === "dongle") {
       try { receiverLight = await this.readReceiverLight(); } catch { /* Optional: the zone stays hidden. */ }
+      try { spareBattery = am30DecodeSpareBattery(await this.readReceiverStatus()); } catch { /* Optional. */ }
     }
     const mouseLight = opt0 ? this.mouseLight(opt0) : undefined;
 
@@ -444,6 +458,7 @@ export class AngryMiaoHidClient extends GearHubHidClient {
       ...(firmware.length > 0 ? { firmware: [...firmware, ...(status.firmware ?? []).slice(-1)] } : {}),
       batteryPercent: battery.percent,
       batteryState: battery.state,
+      ...(spareBattery ? { spareBattery } : {}),
       ...(opt0 ? {
         debounceMs: AM30_DEBOUNCE_GEARS_MS[am30DebounceGear(REPORT_RATE_DECODE[opt0[OPT0_REPORT_RATE]], opt0[OPT0_DEBOUNCE])],
         rippleControl: (opt0[OPT0_FLAGS] & AM30_OPT0_FLAG_RIPPLE) !== 0,

@@ -30,6 +30,7 @@ function fakeDevice(options: {
   ids: { vendorId: number; productId: number };
   replies?: Record<number, number[]>;
   receiverReplies?: Record<number, number[]>;
+  status?: number[];
 }) {
   const usbVersion = new Array(64).fill(0);
   usbVersion.splice(0, 3, CMD.GET_USB_VERSION, 2222 & 0xff, 2222 >> 8);
@@ -42,7 +43,7 @@ function fakeDevice(options: {
     return out;
   };
   // Ready to read, mouse battery 0x64, mouse online, ready to send.
-  const status = report([1, 0, 0x64, 1, 0, 1]);
+  const status = report(options.status ?? [1, 0, 0x64, 1, 0, 1]);
   let pending: number[] | null = null;
   let last = status;
   const device = {
@@ -122,7 +123,7 @@ describe("AngryMiaoHidClient", () => {
     assert.equal(status.ui?.hideAdvancedLighting, true, "the light shows once, in the Lighting tab");
     assert.equal(status.liftOffDistance, "Medium", "PAW3950 index 1 is the middle stop");
     assert.equal(status.connectionDetail, "USB");
-    assert.deepEqual(status.firmware, ["SoC 0x0318", "USB 0x0101", "PixArt PAW3950"], "raw codes, not GearHub's v3.24");
+    assert.deepEqual(status.firmware, ["SoC 0x0318", "USB 0x0101", "PixArt PAW3950"], "raw codes, not the shared driver's v3.24");
     assert.equal(status.supportedPollingRates.at(-1), 8000);
     assert.deepEqual(client.getDebounceOptions(), [0, 5, 10, 15, 20, 25, 30]);
     assert.equal(client.getDebounceMaxMs(), 30);
@@ -376,6 +377,29 @@ describe("AngryMiaoHidClient", () => {
     const status = await new AngryMiaoHidClient(device).readStatus();
     assert.equal(status.activeProfile, null);
     assert.equal(status.profileCount, undefined);
+  });
+
+  it("reports the spare battery charging in the receiver dock", async () => {
+    const dongle = capture("dongle-reads.json");
+    const bytes = (hex: string) => [...Buffer.from(hex, "hex")];
+    const replies = {
+      [CMD.GET_OPTIONPARAM0]: bytes(dongle.relayed.option0),
+      [CMD.GET_DPI]: bytes(dongle.relayed.dpi),
+      [0xd6]: bytes(dongle.relayed.battery),
+    };
+    // Idle F7 on macOS: byte 2 follows the mouse, byte 10 is the spare (vendor decoder `BO`).
+    const idle = [0x01, 0, 0x59, 1, 0, 1, 2, 0, 0, 1];
+    const spare = async (byte10: number) => {
+      const { device } = fakeDevice({ ids: RECEIVER, replies, status: [...idle, byte10] });
+      return (await new AngryMiaoHidClient(device).readStatus()).spareBattery;
+    };
+    assert.deepEqual(await spare(0x5a), { percent: 90, state: "Charging" });
+    assert.deepEqual(await spare(0x64), { percent: 100, state: "Full" });
+    assert.equal(await spare(0), undefined, "no spare in the dock");
+    assert.equal(await spare(0xff), undefined);
+
+    const { device } = fakeDevice({ ids: WIRED, replies });
+    assert.equal((await new AngryMiaoHidClient(device).readStatus()).spareBattery, undefined, "the cable has no receiver");
   });
 
   it("reads never-sleep and an off-table debounce byte", async () => {

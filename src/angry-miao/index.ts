@@ -78,7 +78,7 @@ export const AM30_GET_PROFILE = 0x85;
 export const AM30_SET_PROFILE = 0x05;
 export const AM30_PROFILE_COUNT = 2;
 
-/** USB firmware read (`AD`): bytes 1-2, LE16. The SoC version is GearHub's `80`. */
+/** USB firmware read (`AD`): bytes 1-2, LE16. The SoC version is the shared `80` read. */
 export const AM30_GET_USB_VERSION = 0xad;
 
 const hexCode = (code: number) => `0x${code.toString(16).padStart(4, "0")}`;
@@ -95,6 +95,16 @@ export function am30FirmwareLabels(usbCode: number | null, socCode: number | nul
 }
 
 export type Am30ChargeState = "Discharging" | "Charging" | "Full" | "Unknown";
+
+/** Receiver status (`F7`) byte 10: the spare battery in the dock, 1-100; 0 = none. */
+export const AM30_STATUS_SPARE_BATTERY = 10;
+
+/** As the vendor app reads it: 100 is full, below that the dock is charging it. */
+export function am30DecodeSpareBattery(status: Uint8Array): { percent: number; state: "Charging" | "Full" } | null {
+  const percent = status[AM30_STATUS_SPARE_BATTERY];
+  if (!percent || percent > 100) return null;
+  return { percent, state: percent === 100 ? "Full" : "Charging" };
+}
 
 /** Byte 1 is 0 on battery, 1 charging, 2 full, as the vendor app reads it. */
 export function am30DecodeBattery(reply: Uint8Array): { percent: number | null; state: Am30ChargeState } {

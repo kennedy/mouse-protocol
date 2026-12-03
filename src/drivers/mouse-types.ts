@@ -261,6 +261,8 @@ export interface MouseStatus {
   batteryPercent: number | null;
   batteryVoltageMv?: number | null;
   batteryState: "Charging" | "Charging slowly" | "Almost full" | "Full" | "Discharging" | "Unknown";
+  /** A second battery outside the mouse, such as a spare charging in the receiver dock. Unset when there is none. */
+  spareBattery?: { percent: number; state: "Charging" | "Full" };
   dpi: number;
   dpiY?: number;
   supportsSeparateDpiAxes?: boolean;
