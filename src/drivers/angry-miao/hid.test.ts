@@ -111,7 +111,7 @@ describe("AngryMiaoHidClient", () => {
 
     const status = await client.readStatus();
     assert.equal(status.brand, "Angry Miao");
-    assert.equal(status.name, "Angry Miao Infinity");
+    assert.equal(status.name, "Angry Miao Infinity .100");
     assert.equal(status.batteryPercent, 100);
     assert.equal(status.batteryState, "Full");
     assert.deepEqual(status.dpiStages, [400, 800, 1200, 1600, 3200, 6400, 10000, 30000]);
@@ -445,7 +445,7 @@ describe("AngryMiaoHidClient", () => {
     });
     const client = new AngryMiaoHidClient(device);
     const status = await client.readStatus();
-    assert.equal(status.name, "Angry Miao Infinity");
+    assert.equal(status.name, "Angry Miao Infinity .100");
     assert.equal(status.connectionDetail, "2.4 GHz");
     assert.deepEqual(status.dpiStages, [400, 800, 1200, 1600, 3200, 6400, 10000, 30000]);
     assert.equal(status.debounceMs, 10);
@@ -511,7 +511,7 @@ describe("AngryMiaoHidClient", () => {
     const offline = fakeDevice({ ids: RECEIVER, receiverReplies, replies, status: [0, 0, 0, 1, 1, 1, 2, 0, 0, 1, 0x5a] });
     const alone = await new AngryMiaoHidClient(offline.device).readStatus();
     assert.equal(alone.ui?.settingsReady, false);
-    assert.equal(alone.name, "Angry Miao Infinity");
+    assert.equal(alone.name, "Angry Miao Infinity .100");
     assert.equal(alone.connectionType, "Wireless");
     assert.deepEqual(alone.firmware, ["Receiver USB 0x0008", "Receiver RF 0xf0", "Receiver LED 0x0109"]);
     assert.deepEqual(alone.spareBattery, { percent: 90, state: "Charging" });

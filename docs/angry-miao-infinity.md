@@ -1,6 +1,7 @@
-# Angry Miao Infinity
+# Angry Miao Infinity .100
 
-The Angry Miao Infinity (model AM30, sold as "AM Infinity") speaks the
+The Angry Miao Infinity .100 (model AM30, sold as "AM Infinity"; the vendor
+app calls it "AM Infinity .100") speaks the
 Yichip protocol: vendor ID 0x3151 belongs to Yichip, which makes the SoC.
 `AngryMiaoHidClient` (`src/drivers/angry-miao/hid.ts`) extends the shared
 Yichip driver (`src/drivers/gearhub/`, named after the GearHub-V5 web tool),

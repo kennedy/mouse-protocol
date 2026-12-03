@@ -75,7 +75,7 @@ const RECEIVER_EFFECTS: readonly MouseLightingMode[] = [
 const ANGRY_MIAO_NAME = /angry\s*miao|\bAM\s+INFINITY\b/i;
 
 /**
- * Angry Miao Infinity (AM30). The mouse speaks the Yichip protocol, so the shared
+ * Angry Miao Infinity .100 (AM30). The mouse speaks the Yichip protocol, so the shared
  * driver does the I/O and the relay. This client applies Angry Miao's settings
  * layout (`@openmouse/protocol/angry-miao`) and adds the battery read, motion
  * sync, Blast Mode, the mouse light and the receiver light.
@@ -132,7 +132,7 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   /** 1-based. The vendor app confirms with `85`, then always turns Blast Mode off. */
   async setProfile(profile: number): Promise<number> {
     if (!Number.isInteger(profile) || profile < 1 || profile > AM30_PROFILE_COUNT) {
-      throw new Error(`The Angry Miao Infinity has onboard profiles 1 to ${AM30_PROFILE_COUNT}.`);
+      throw new Error(`The Angry Miao Infinity .100 has onboard profiles 1 to ${AM30_PROFILE_COUNT}.`);
     }
     await this.sendWrite(Uint8Array.from([AM30_SET_PROFILE, profile - 1, AM30_PROFILE_COUNT]));
     let active: number | null = null;
@@ -180,7 +180,7 @@ export class AngryMiaoHidClient extends GearHubHidClient {
     // No profile byte: `D4` answers for the active profile, as the vendor app reads it.
     const resp = await this.command([CMD.GET_DPI]);
     const count = Math.min(resp[3], GEARHUB_MAX_DPI_STAGES);
-    if (count === 0) throw new Error("The Angry Miao Infinity reported no DPI stages.");
+    if (count === 0) throw new Error("The Angry Miao Infinity .100 reported no DPI stages.");
     const stages: GearHubDpiStage[] = [];
     for (let i = 0; i < GEARHUB_MAX_DPI_STAGES; i++) {
       const rgb = DPI_RGB_OFFSET + i * 3;
@@ -239,7 +239,7 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   /** The DPI button cycles through the first `count` stages; the active stage clamps to the last. */
   async setDpiStageCount(count: number): Promise<number> {
     if (!Number.isInteger(count) || count < 1 || count > GEARHUB_MAX_DPI_STAGES) {
-      throw new Error(`The Angry Miao Infinity holds 1 to ${GEARHUB_MAX_DPI_STAGES} DPI stages.`);
+      throw new Error(`The Angry Miao Infinity .100 holds 1 to ${GEARHUB_MAX_DPI_STAGES} DPI stages.`);
     }
     const { stages, activeIndex } = await this.getDpi();
     // The vendor app fills a slot it does not hold with 800 DPI, red.

@@ -1,5 +1,5 @@
 /**
- * Angry Miao Infinity mouse (model AM30). It speaks the Yichip (VID 0x3151) block
+ * Angry Miao Infinity .100 mouse (model AM30). It speaks the Yichip (VID 0x3151) block
  * protocol, re-exported below, with OPTIONPARAM0 conventions and receiver
  * commands of its own. The Angry Miao driver (`src/drivers/angry-miao/`)
  * applies them to this brand's product ids only.
@@ -254,7 +254,7 @@ export interface AngryMiaoProfile extends GearHubProfile {
 export const ANGRY_MIAO_INFINITY_PROFILE: AngryMiaoProfile = {
   deviceId: 2222,
   brand: "Angry Miao",
-  model: "Infinity",
+  model: "Infinity .100",
   sensor: "PixArt PAW3950",
   maxPollingHz: 8000,
   minDpi: 50,
