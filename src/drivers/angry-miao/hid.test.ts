@@ -552,6 +552,7 @@ describe("AngryMiaoHidClient", () => {
     const client = new AngryMiaoHidClient(device);
     const status = await client.readStatus();
     assert.equal(status.ui?.settingsReady, false);
+    assert.equal(status.ui?.receiverOnly, undefined, "the mouse answered; only its id is unknown");
     assert.match(status.ui?.statusNote ?? "", /1893/);
     await assert.rejects(client.setMotionSync(true), /not a verified Angry Miao model/);
     await assert.rejects(client.setDpiStageCount(4), /not a verified Angry Miao model/);
@@ -594,6 +595,7 @@ describe("AngryMiaoHidClient", () => {
     const offline = fakeDevice({ ids: RECEIVER, receiverReplies, replies, status: [0, 0, 0, 1, 1, 1, 2, 0, 0, 1, 0x5a] });
     const alone = await new AngryMiaoHidClient(offline.device).readStatus();
     assert.equal(alone.ui?.settingsReady, false);
+    assert.equal(alone.ui?.receiverOnly, true);
     assert.equal(alone.name, "Angry Miao Infinity .100");
     assert.equal(alone.connectionType, "Wireless");
     assert.deepEqual(alone.firmware, ["Receiver USB 0x0008", "Receiver RF 0xf0", "Receiver LED 0x0109"]);

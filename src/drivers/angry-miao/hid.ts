@@ -713,6 +713,7 @@ export class AngryMiaoHidClient {
       ui: {
         family: "angry-miao",
         settingsReady: false,
+        receiverOnly: true,
         defaultDisplayName: name,
         hideAdvancedLighting: true,
         separateLightingZones: true,

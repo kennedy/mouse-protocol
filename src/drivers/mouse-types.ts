@@ -10,6 +10,8 @@ import type { Rival650ButtonMappings } from "../steelseries/rival650.js";
 export interface MouseUiHints {
   /** This connection is carried by a receiver with its own configurable controls. */
   receiverControls?: boolean;
+  /** Only the receiver answered: its mouse is off, asleep or on another link, so show the receiver, not the mouse. */
+  receiverOnly?: boolean;
   /** Stable driver id, e.g. "egg-we". */
   family?: string;
   /** When false, core settings grid stays hidden. Default true. */
