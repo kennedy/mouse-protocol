@@ -7,17 +7,10 @@ Yichip makes the SoC and owns vendor ID 0x3151.
 - `AngryMiaoHidClient` (`src/drivers/angry-miao/hid.ts`) and its codec
   (`src/angry-miao/`) own the whole stack: feature-report I/O, the receiver
   relay and the settings layout.
-- They share no code with the driver for the other Yichip brands
-  (`src/drivers/gearhub/`, named after the GearHub-V5 web tool). A change in
-  one driver cannot affect the other.
 - The driver claims a device only when its product ID and its product name are
   both Angry Miao's.
 - It writes only after `8F` returns device ID **2222** (`0x08AE`). Any other
   device ID is read-only.
-- The Lingbao (Yichip) and Fantech drivers also match these product IDs. The
-  registry makes both skip a device that this driver claims. Before that,
-  0x402A went to Fantech, and OpenMouse reported "Fantech command 144 was not
-  answered (all-zero response)".
 
 ## Transports
 
@@ -33,7 +26,6 @@ Yichip makes the SoC and owns vendor ID 0x3151.
   sends it as output report 6, and the reply comes back as input report 6.
 - `77` asks for the battery, on Bluetooth only. Byte 1 is the percent, and
   `88` means the mouse is asleep. `D6` also answers.
-- The AJ179 PRO uses the same product ID and framing.
 - The vendor web app does not offer Bluetooth for this mouse.
 
 ### 2.4 GHz receiver
@@ -92,8 +84,8 @@ polling. The reads agree.
 | 8 | Follows the profile after a profile switch |
 | 9 | Polling rate: codes 8, 4, 2, 1, 132, 130, 129 for 125 to 8000 Hz |
 | 10, 61, 62 | Debounce for USB, 2.4 GHz and Bluetooth (below) |
-| 12 | Ripple control, 1 = on (other Yichip brands use bit 2) |
-| 17, 18 | Kept as read. The other Yichip brands' writer sets them to 255 and 8 |
+| 12 | Ripple control, 1 = on |
+| 17, 18 | Kept as read |
 | 40-41 | Bluetooth standby (below) |
 | 44-45 | 2.4 GHz standby (below) |
 | 52 | Lift-off: 0 Low, 1 Medium, 2 High |
@@ -313,3 +305,16 @@ measured.
 `npm run check` runs them. They decode the captured replies, send each captured
 change through the driver and compare all 64 bytes with the vendor app's write.
 They also check that no other driver claims the Angry Miao IDs.
+
+## Appendix: other drivers on vendor ID 0x3151
+
+- This driver shares no code with the driver for the other Yichip brands
+  (`src/drivers/gearhub/`, named after the GearHub-V5 web tool). A change in
+  one driver cannot affect the other.
+- The Lingbao (Yichip) and Fantech drivers also match these product IDs. The
+  registry makes both skip a device that this driver claims. Before that,
+  0x402A went to Fantech, and OpenMouse reported "Fantech command 144 was not
+  answered (all-zero response)".
+- The AJAZZ AJ179 PRO uses the same Bluetooth product ID and framing.
+- The other Yichip brands use bit 2 of byte 12 for ripple control, and their
+  settings writer sets bytes 17 and 18 to 255 and 8.
