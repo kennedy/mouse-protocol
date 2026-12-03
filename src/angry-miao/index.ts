@@ -145,6 +145,49 @@ export function am30EncodeReceiverLight(light: Omit<Am30ReceiverLight, "enabled"
   return out;
 }
 
+/**
+ * Key matrix actions from the vendor app (`D0` / `50`), label to 4-byte value.
+ * Scroll Up/Down are the factory values of slots 14 and 15.
+ */
+export const AM30_BUTTON_ACTIONS: ReadonlyArray<readonly [string, readonly [number, number, number, number]]> = [
+  ["Left Click", [0x01, 0, 0xf0, 0]],
+  ["Right Click", [0x01, 0, 0xf1, 0]],
+  ["Middle Click", [0x01, 0, 0xf2, 0]],
+  ["Back", [0x01, 0, 0xf3, 0]],
+  ["Forward", [0x01, 0, 0xf4, 0]],
+  ["Scroll Up", [0x01, 0, 0xf5, 0x01]],
+  ["Scroll Down", [0x01, 0, 0xf5, 0xff]],
+  ["DPI Loop", [0x14, 0, 0x00, 0]],
+  ["DPI +", [0x14, 0, 0x01, 0]],
+  ["DPI -", [0x14, 0, 0x02, 0]],
+  ["Volume Up", [0x03, 0, 0xe9, 0]],
+  ["Volume Down", [0x03, 0, 0xea, 0]],
+  ["Mute", [0x03, 0, 0xe2, 0]],
+  ["Play/Pause", [0x03, 0, 0xcd, 0]],
+  ["Disabled", [0, 0, 0, 0]],
+];
+
+/** Action label for a 4-byte slot; "Custom" for keys, combinations and macros. */
+export function am30DecodeButtonAction(bytes: ArrayLike<number>): string {
+  const match = AM30_BUTTON_ACTIONS.find(([, value]) => value.every((b, i) => b === bytes[i]));
+  return match?.[0] ?? "Custom";
+}
+
+export function am30EncodeButtonAction(label: string): readonly [number, number, number, number] | null {
+  return AM30_BUTTON_ACTIONS.find(([l]) => l === label)?.[1] ?? null;
+}
+
+/** Factory assignments, from the first cable read of the key matrix. */
+export const AM30_DEFAULT_BUTTON_MAPPINGS: Readonly<Record<string, string>> = {
+  Left: "Left Click",
+  Right: "Right Click",
+  Middle: "Middle Click",
+  Back: "Back",
+  Forward: "Forward",
+  "Scroll Up": "Scroll Up",
+  "Scroll Down": "Scroll Down",
+};
+
 /** A GearHub-V5 profile for an Angry Miao mouse. */
 export interface AngryMiaoProfile extends GearHubProfile {
   brand: "Angry Miao";
@@ -165,13 +208,16 @@ export const ANGRY_MIAO_INFINITY_PROFILE: AngryMiaoProfile = {
   maxDpi: 30000,
   dpiStep: 50,
   // Slot 3 is Forward and slot 4 is Back on this mouse. Slot 5 reads DPI Loop,
-  // but the mouse has no DPI button, so it is not offered.
+  // but the mouse has no DPI button, so it is not offered. Slots 12 and 13
+  // hold a second wheel pair the vendor app does not show.
   buttons: [
     { name: "Left", slot: 0 },
     { name: "Right", slot: 1 },
     { name: "Middle", slot: 2 },
     { name: "Back", slot: 4 },
     { name: "Forward", slot: 3 },
+    { name: "Scroll Up", slot: 14 },
+    { name: "Scroll Down", slot: 15 },
   ],
 };
 

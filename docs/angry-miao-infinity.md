@@ -47,7 +47,9 @@ byte for byte. `F7` byte 2 is the receiver's battery; the mouse battery is
 ## Settings and model-specific layout
 
 - DPI: 50 to 30000 in 50 DPI steps, 8 stages with colours, active stage. The
-  stage count is fixed in OpenMouse.
+  stage count (1 to 8) is `D4` byte 3. A write always carries all eight
+  stages, so stages past the count keep their values; a slot that reads 0
+  is filled with 800 DPI, red, as the vendor app fills it.
 - Polling: 125 to 8000 Hz, with the GearHub rate codes.
 - Debounce is one slider with stops 30, 25, 20, 15, 10, 5 and 0 ms. The raw
   byte for a stop depends on the rate:
@@ -70,9 +72,14 @@ byte for byte. `F7` byte 2 is the receiver's battery; the mouse battery is
   53. Lift-off Low, Medium and High are 0, 1 and 2 in byte 52.
 - Settings writes keep bytes 17 and 18 as read. GearHub's writer sets them to
   255 and 8.
-- Buttons: Left, Right, Middle, Back (slot 4) and Forward (slot 3). Slot 5
-  reads DPI Loop, but the mouse has no DPI button, so it is not offered.
-  Left is locked to Left Click, as in the vendor app.
+- Buttons: Left, Right, Middle, Back (slot 4), Forward (slot 3), Scroll Up
+  (slot 14) and Scroll Down (slot 15). Slot 5 reads DPI Loop, but the mouse
+  has no DPI button, so it is not offered. Slots 12 and 13 hold a second
+  wheel pair (`F9`) that the vendor app does not show. Left is locked to
+  Left Click, as in the vendor app. Actions: mouse buttons, scroll up/down
+  (`01 00 F5 01` / `01 00 F5 FF`), DPI loop / + / - (`14 00 00|01|02 00`),
+  media (`03 00 <usage> 00`) and Disabled. Restore defaults rewrites each
+  button that differs from its factory action.
 - Battery: read `D6`. Byte 1 is 0 on battery, 1 charging, 2 full; byte 2
   marks the percent valid; byte 3 is the percent.
 - Motion sync: byte 63, 1 = on.
@@ -108,14 +115,14 @@ Commands are the request byte; writes have no reply and are verified with the ma
 | Bluetooth | Needs capture | unknown PID and collection | Pair over Bluetooth, record the VID:PID and HID collections, then capture the vendor app |
 | Buttons: mouse, DPI and disabled actions | Done (hardware) | `D0` read; `50 <profile> <slot>` + 4-byte action. Back is slot 4, Forward slot 3 | — |
 | Left locked to Left Click | Done (tests) | driver rule, as in the vendor app | — |
-| Restore defaults (key mapping) | Captured | rewrite each slot with the factory action | Publish `defaultButtonMappings` so OpenMouse shows its restore button |
-| Wheel up / down | Captured | slots 14 / 15: `01 00 F5 01` / `01 00 F5 FF` | Add "Wheel Up" / "Wheel Down" buttons and actions to the Angry Miao profile |
+| Restore defaults (key mapping) | Done (tests) | rewrite each slot that differs with the factory action | Test on hardware |
+| Wheel up / down | Done (tests) | slots 14 / 15: `01 00 F5 01` / `01 00 F5 FF` | Test on hardware |
 | Keyboard keys and combinations | Captured (one key on hardware) | `00 <usage> 00 00`; one modifier `00 00 <mod> <key>`; two `00 <mod1> <mod2> <key>` | Needs a key picker in OpenMouse's remap card |
-| Media keys | Captured (app code) | `03 00 <usage> 00` (E9 vol+, EA vol-, E2 mute, CD play/pause) | Add actions; test one on hardware |
+| Media keys | Done (tests) | `03 00 <usage> 00` (E9 vol+, EA vol-, E2 mute, CD play/pause) | Test one on hardware |
 | Auto-click | Captured (app code) | `0B <key> <interval ms> <repeat>` | Add with a small form; test on hardware |
 | Macros | Needs capture | action `09 <mode> <index> 00`; storage via `16`, offsets `57` / `D7` | Capture creating, saving and deleting one macro |
 | DPI stage values, colours, active stage | Done (hardware) | `D4` read / `54` write, whole table | — |
-| DPI stage count (1-8) | Captured | `D4` byte 3; the active stage clamps to count-1 | Turn on the stage editor's count control and write byte 3 |
+| DPI stage count (1-8) | Done (tests) | `D4` byte 3; the active stage clamps to count-1 | Test on hardware; check that stages past the count read back unchanged |
 | DPI quick switch | Captured | `63 <0\|1>`, then the app rewrites `54` unchanged; read `E3` byte 1 | Add a switch; check whether `E3` reflects the write (`E2` does not) |
 | Polling rate 125-8000 Hz | Done (hardware) | `D3` byte 9 | — |
 | Debounce | Done (hardware) | `D3` bytes 10, 61, 62 (table above) | — |

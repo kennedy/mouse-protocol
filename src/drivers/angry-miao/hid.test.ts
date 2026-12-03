@@ -130,8 +130,11 @@ describe("AngryMiaoHidClient", () => {
     // Slot 3 holds Forward and slot 4 holds Back; slot 5 reads DPI Loop, but the mouse has no DPI button.
     assert.deepEqual(status.buttonMappings, {
       Left: "Left Click", Right: "Right Click", Middle: "Middle Click", Back: "Back", Forward: "Forward",
+      "Scroll Up": "Scroll Up", "Scroll Down": "Scroll Down",
     });
+    assert.deepEqual(status.defaultButtonMappings, status.buttonMappings, "the first cable read is the factory map");
     assert.deepEqual(status.fixedButtons, ["Left"]);
+    assert.deepEqual(status.ui?.dpiStageEditor, { maxStages: 8, countEditable: true, minDpi: 50, maxDpi: 30000, stepDpi: 50 });
 
     await client.setButtonMapping("Back", "Middle Click");
     assert.equal(sent.filter((report) => report[0] === CMD.SET_KEYMATRIX).at(-1)![2], 4, "Back is slot 4");
@@ -238,6 +241,96 @@ describe("AngryMiaoHidClient", () => {
       assert.deepEqual(last, write(change), change);
       if (last[0] === CMD.SET_OPTIONPARAM0) hold(last);
     }
+  });
+
+  it("remaps the wheel and offers the vendor app's scroll, DPI and media actions", async () => {
+    const reads = capture("cable-reads.json");
+    const bytes = (key: string) => [...Buffer.from(reads.replies[key], "hex"), ...new Array(64).fill(0)].slice(0, 64);
+    const keyMatrix = bytes("keyMatrix");
+    const { device, sent } = fakeDevice({ ids: WIRED, replies: {
+      [CMD.GET_DPI]: bytes("dpi"),
+      [CMD.GET_OPTIONPARAM0]: bytes("option0"),
+      [CMD.GET_KEYMATRIX]: keyMatrix,
+    } });
+    const client = new AngryMiaoHidClient(device);
+    const status = await client.readStatus();
+    assert.deepEqual(status.buttonOptions, [
+      "Left Click", "Right Click", "Middle Click", "Back", "Forward", "Scroll Up", "Scroll Down",
+      "DPI Loop", "DPI +", "DPI -", "Volume Up", "Volume Down", "Mute", "Play/Pause", "Disabled",
+    ]);
+    const lastRemap = () => {
+      const write = sent.filter((report) => report[0] === CMD.SET_KEYMATRIX).at(-1)!;
+      return [write[1], write[2], ...write.subarray(8, 12)];
+    };
+    // Header and actions from the vendor app: wheel up is slot 14 (`50 00 0E`), wheel down slot 15.
+    await client.setButtonMapping("Scroll Up", "Scroll Down");
+    assert.deepEqual(lastRemap(), [0, 14, 0x01, 0, 0xf5, 0xff]);
+    await client.setButtonMapping("Scroll Down", "Disabled");
+    assert.deepEqual(lastRemap(), [0, 15, 0, 0, 0, 0]);
+    await client.setButtonMapping("Back", "Volume Up");
+    assert.deepEqual(lastRemap(), [0, 4, 0x03, 0, 0xe9, 0]);
+    await client.setButtonMapping("Forward", "DPI -");
+    assert.deepEqual(lastRemap(), [0, 3, 0x14, 0, 0x02, 0]);
+    await assert.rejects(client.setButtonMapping("Back", "Polling +"), /Unsupported button action/);
+
+    // Restore writes only the buttons that moved from their factory action.
+    keyMatrix.splice(16, 4, 0x03, 0, 0xe9, 0);
+    keyMatrix.splice(60, 4, 0, 0, 0, 0);
+    assert.equal((await client.readStatus()).buttonMappings?.Back, "Volume Up");
+    const before = sent.length;
+    await client.resetButtonMappings();
+    const restores = sent.slice(before).filter((report) => report[0] === CMD.SET_KEYMATRIX);
+    assert.deepEqual(
+      restores.map((write) => [write[2], ...write.subarray(8, 12)]),
+      [[4, 0x01, 0, 0xf3, 0], [15, 0x01, 0, 0xf5, 0xff]],
+    );
+  });
+
+  it("writes the DPI stage count and keeps every stage's value", async () => {
+    const reads = capture("cable-reads.json");
+    const bytes = (key: string) => [...Buffer.from(reads.replies[key], "hex"), ...new Array(64).fill(0)].slice(0, 64);
+    const dpi = bytes("dpi");
+    const { device, sent } = fakeDevice({ ids: WIRED, replies: {
+      [CMD.GET_DPI]: dpi,
+      [CMD.GET_OPTIONPARAM0]: bytes("option0"),
+    } });
+    const client = new AngryMiaoHidClient(device);
+    await client.readStatus();
+    const lastDpiWrite = () => sent.filter((report) => report[0] === CMD.SET_DPI).at(-1)!;
+
+    // Captured header for 8 -> 7 stages: `54 00 03 07`, whole table sent.
+    assert.equal(await client.setDpiStageCount(7), 7);
+    assert.deepEqual([...lastDpiWrite().subarray(0, 4)], [0x54, 0, 3, 7]);
+    assert.deepEqual([...lastDpiWrite().subarray(8)], dpi.slice(8), "all eight stages and colours are kept");
+    // Captured: at 3 stages the active stage clamps from 3 to 2.
+    await client.setDpiStageCount(3);
+    assert.deepEqual([...lastDpiWrite().subarray(0, 4)], [0x54, 0, 2, 3]);
+    await assert.rejects(client.setDpiStageCount(0), /1 to 8/);
+    await assert.rejects(client.setDpiStageCount(9), /1 to 8/);
+
+    // The mouse holds 2 stages: only those show, the hidden six still ride along in writes.
+    dpi.splice(2, 2, 1, 2);
+    const status = await client.readStatus();
+    assert.deepEqual(status.dpiStages, [400, 800]);
+    assert.deepEqual(status.dpiStageColors, ["#ff0000", "#ff3200"]);
+    assert.equal(status.activeDpiStage, 1);
+    await client.setDpiStageColor(1, "#ffffff");
+    assert.deepEqual([...lastDpiWrite().subarray(0, 4)], [0x54, 0, 1, 2]);
+    assert.deepEqual([...lastDpiWrite().subarray(8, 40)], dpi.slice(8, 40), "hidden stage values survive an edit");
+    await client.setDpiStageValue(0, 450);
+    assert.deepEqual([...lastDpiWrite().subarray(0, 4)], [0x54, 0, 1, 2]);
+    assert.deepEqual([...lastDpiWrite().subarray(8, 10)], [0xc2, 0x01]);
+    await assert.rejects(client.setDpiStageValue(0, 425), /50 DPI steps/);
+    await client.setActiveDpiStage(5);
+    assert.equal(lastDpiWrite()[2], 1, "the active stage stays within the count");
+
+    // A slot the mouse returns empty is filled the way the vendor app fills it.
+    dpi.fill(0, 8 + 7 * 2, 8 + 8 * 2);
+    dpi.fill(0, 24 + 7 * 2, 24 + 8 * 2);
+    await client.setDpiStageCount(8);
+    const write = lastDpiWrite();
+    assert.deepEqual([write[8 + 14], write[8 + 15], write[24 + 14], write[24 + 15]], [0x20, 0x03, 0x20, 0x03]);
+    assert.deepEqual([...write.subarray(40 + 21, 40 + 24)], [0xff, 0, 0]);
   });
 
   it("reads never-sleep and an off-table debounce byte", async () => {

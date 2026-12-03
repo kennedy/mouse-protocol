@@ -1,6 +1,12 @@
 import type { MouseLighting, MouseLightingMode, MouseStatus } from "../mouse-types.ts";
 import {
+  CMD,
+  DPI_RGB_OFFSET,
+  DPI_X_OFFSET,
+  DPI_Y_OFFSET,
   encodeCommand,
+  GEARHUB_MAX_DPI_STAGES,
+  GEARHUB_REPORT_SIZE,
   gearHubProfileFor,
   GEARHUB_VENDOR_ID,
   OPT0_DEBOUNCE,
@@ -13,7 +19,9 @@ import {
   type GearHubProfile,
 } from "@openmouse/protocol/gearhub";
 import {
+  AM30_BUTTON_ACTIONS,
   AM30_DEBOUNCE_GEARS_MS,
+  AM30_DEFAULT_BUTTON_MAPPINGS,
   AM30_GET_BATTERY,
   AM30_GET_BLAST_MODE,
   AM30_OPT0_DEBOUNCE_24G,
@@ -34,12 +42,15 @@ import {
   am30DebounceGear,
   am30DebounceRaw,
   am30DecodeBattery,
+  am30DecodeButtonAction,
   am30DecodeReceiverLight,
+  am30EncodeButtonAction,
   am30EncodeReceiverLight,
+  ANGRY_MIAO_INFINITY_PROFILE,
   ANGRY_MIAO_PRODUCTS,
   ANGRY_MIAO_PROFILES,
 } from "@openmouse/protocol/angry-miao";
-import { GearHubHidClient } from "../gearhub/hid.ts";
+import { GearHubHidClient, type GearHubDpiStage } from "../gearhub/hid.ts";
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -58,6 +69,10 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   protected override stampOptionParam0Header = false;
   /** Last Blast Mode write; on SoC firmware 1.1.1 `E2` does not reflect it. */
   private blastMode: boolean | null = null;
+  /** Last key matrix read, decoded again with Angry Miao's actions. */
+  private lastKeyMatrix: Uint8Array | null = null;
+  /** `D4` byte 3: how many stages the DPI button cycles through. */
+  private dpiCount: number = GEARHUB_MAX_DPI_STAGES;
 
   constructor(device: HIDDevice) {
     super(device, ANGRY_MIAO_PRODUCTS);
@@ -72,6 +87,114 @@ export class AngryMiaoHidClient extends GearHubHidClient {
 
   protected override profileFor(deviceId: number): GearHubProfile {
     return ANGRY_MIAO_PROFILES.get(deviceId) ?? gearHubProfileFor(deviceId);
+  }
+
+  private buttonSlots() {
+    return (this.resolvedProfile ?? ANGRY_MIAO_INFINITY_PROFILE).buttons ?? [];
+  }
+
+  override async getKeyMatrix(profile = 0): Promise<Uint8Array> {
+    this.lastKeyMatrix = await super.getKeyMatrix(profile);
+    return this.lastKeyMatrix;
+  }
+
+  override getButtonOptions(): string[] {
+    return AM30_BUTTON_ACTIONS.map(([label]) => label);
+  }
+
+  /** The vendor app locks Left to Left Click so the mouse always keeps a primary click. */
+  override async setButtonMapping(button: string, action: string): Promise<void> {
+    const target = this.buttonSlots().find((b) => b.name === button);
+    if (!target) throw new Error(`Unknown button "${button}".`);
+    const value = am30EncodeButtonAction(button === "Left" ? "Left Click" : action);
+    if (!value) throw new Error(`Unsupported button action "${action}".`);
+    const cmd = new Uint8Array(GEARHUB_REPORT_SIZE);
+    cmd.set([CMD.SET_KEYMATRIX, this.currentProfile, target.slot]);
+    cmd.set(value, 8);
+    await this.sendWrite(cmd);
+  }
+
+  /** Rewrites each button that differs from its factory action, as the vendor's restore does. */
+  async resetButtonMappings(): Promise<void> {
+    const matrix = await this.getKeyMatrix(this.currentProfile);
+    for (const { name, slot } of this.buttonSlots()) {
+      const action = AM30_DEFAULT_BUTTON_MAPPINGS[name];
+      if (am30DecodeButtonAction(matrix.subarray(slot * 4, slot * 4 + 4)) !== action) {
+        await this.setButtonMapping(name, action);
+      }
+    }
+  }
+
+  /** All eight stage slots; stages past the count keep their values for when it grows again. */
+  override async getDpi(): Promise<{ stages: GearHubDpiStage[]; activeIndex: number; count: number }> {
+    const resp = await this.command([CMD.GET_DPI, this.currentProfile]);
+    const count = Math.min(resp[3], GEARHUB_MAX_DPI_STAGES);
+    if (count === 0) throw new Error("The Angry Miao Infinity reported no DPI stages.");
+    const stages: GearHubDpiStage[] = [];
+    for (let i = 0; i < GEARHUB_MAX_DPI_STAGES; i++) {
+      const rgb = DPI_RGB_OFFSET + i * 3;
+      stages.push({
+        x: resp[DPI_X_OFFSET + i * 2] | (resp[DPI_X_OFFSET + 1 + i * 2] << 8),
+        y: resp[DPI_Y_OFFSET + i * 2] | (resp[DPI_Y_OFFSET + 1 + i * 2] << 8),
+        rgb: (resp[rgb] << 16) | (resp[rgb + 1] << 8) | resp[rgb + 2],
+      });
+    }
+    this.dpiCount = count;
+    return { stages, activeIndex: Math.min(resp[2], count - 1), count };
+  }
+
+  /** `54`: the whole eight-stage table with the active stage and the count. */
+  private async writeStageTable(stages: GearHubDpiStage[], active: number, count: number): Promise<void> {
+    const cmd = new Uint8Array(GEARHUB_REPORT_SIZE);
+    cmd.set([CMD.SET_DPI, this.currentProfile, active, count]);
+    stages.forEach((stage, i) => {
+      cmd.set([stage.x & 0xff, stage.x >> 8], DPI_X_OFFSET + i * 2);
+      cmd.set([stage.y & 0xff, stage.y >> 8], DPI_Y_OFFSET + i * 2);
+      cmd.set([(stage.rgb >> 16) & 0xff, (stage.rgb >> 8) & 0xff, stage.rgb & 0xff], DPI_RGB_OFFSET + i * 3);
+    });
+    await this.sendWrite(cmd);
+  }
+
+  override async setDpiForStage(x: number, y: number, index: number): Promise<number> {
+    const { minDpi, maxDpi, dpiStep } = this.resolvedProfile ?? ANGRY_MIAO_INFINITY_PROFILE;
+    if (![x, y].every((v) => Number.isInteger(v) && v >= minDpi && v <= maxDpi && (v - minDpi) % dpiStep === 0)) {
+      throw new Error(`DPI must be ${minDpi}..${maxDpi} in ${dpiStep} DPI steps.`);
+    }
+    const { stages, activeIndex, count } = await this.getDpi();
+    const target = index >= 0 && index < count ? index : activeIndex;
+    stages[target] = { ...stages[target], x, y };
+    await this.writeStageTable(stages, activeIndex, count);
+    return x;
+  }
+
+  override async setDpiStageColor(index: number, color: string): Promise<string> {
+    const match = /^#?([0-9a-f]{6})$/i.exec(color);
+    if (!match) throw new Error(`Invalid DPI stage colour "${color}".`);
+    const rgb = parseInt(match[1], 16);
+    const { stages, activeIndex, count } = await this.getDpi();
+    const target = index >= 0 && index < count ? index : activeIndex;
+    stages[target] = { ...stages[target], rgb };
+    await this.writeStageTable(stages, activeIndex, count);
+    return `#${match[1].toLowerCase()}`;
+  }
+
+  override async setActiveDpiStage(index: number): Promise<number> {
+    const { stages, count } = await this.getDpi();
+    const target = Math.max(0, Math.min(index, count - 1));
+    await this.writeStageTable(stages, target, count);
+    return target;
+  }
+
+  /** The DPI button cycles through the first `count` stages; the active stage clamps to the last. */
+  async setDpiStageCount(count: number): Promise<number> {
+    if (!Number.isInteger(count) || count < 1 || count > GEARHUB_MAX_DPI_STAGES) {
+      throw new Error(`The Angry Miao Infinity holds 1 to ${GEARHUB_MAX_DPI_STAGES} DPI stages.`);
+    }
+    const { stages, activeIndex } = await this.getDpi();
+    // The vendor app fills a slot it does not hold with 800 DPI, red.
+    const filled = stages.map((stage) => (stage.x === 0 ? { x: 800, y: 800, rgb: 0xff0000 } : stage));
+    await this.writeStageTable(filled, Math.min(activeIndex, count - 1), count);
+    return count;
   }
 
   override async setReportRate(hz: number): Promise<number> {
@@ -132,11 +255,6 @@ export class AngryMiaoHidClient extends GearHubHidClient {
       [OPT0_FLAGS]: (current) => enabled ? current | AM30_OPT0_FLAG_RIPPLE : current & ~AM30_OPT0_FLAG_RIPPLE,
     });
     return enabled;
-  }
-
-  /** The vendor app locks Left to Left Click so the mouse always keeps a primary click. */
-  override async setButtonMapping(button: string, action: string): Promise<void> {
-    return super.setButtonMapping(button, button === "Left" ? "Left Click" : action);
   }
 
   async setMotionSync(enabled: boolean): Promise<boolean> {
@@ -240,8 +358,14 @@ export class AngryMiaoHidClient extends GearHubHidClient {
   }
 
   override async readStatus(): Promise<MouseStatus> {
+    this.lastKeyMatrix = null;
     const status = await super.readStatus();
     const opt0 = this.lastOptionParam0;
+    const matrix = this.lastKeyMatrix as Uint8Array | null;
+    const buttonMappings = matrix && Object.fromEntries(this.buttonSlots().map(({ name, slot }) => [
+      name, am30DecodeButtonAction(matrix.subarray(slot * 4, slot * 4 + 4)),
+    ]));
+    const count = this.dpiCount;
 
     // On the receiver, GearHub's status battery byte is the receiver's own; the mouse reports through D6.
     let battery: ReturnType<typeof am30DecodeBattery> = { percent: null, state: "Unknown" };
@@ -258,7 +382,14 @@ export class AngryMiaoHidClient extends GearHubHidClient {
 
     return {
       ...status,
-      ui: status.ui && { ...status.ui, hideAdvancedLighting: true, separateLightingZones: true },
+      ui: status.ui && {
+        ...status.ui,
+        hideAdvancedLighting: true,
+        separateLightingZones: true,
+        ...(status.ui.dpiStageEditor ? { dpiStageEditor: { ...status.ui.dpiStageEditor, countEditable: true } } : {}),
+      },
+      dpiStages: status.dpiStages?.slice(0, count),
+      dpiStageColors: status.dpiStageColors?.slice(0, count),
       batteryPercent: battery.percent,
       batteryState: battery.state,
       ...(opt0 ? {
@@ -270,7 +401,12 @@ export class AngryMiaoHidClient extends GearHubHidClient {
       } : {}),
       ...(receiverLight ? { lightingZones: [...(mouseLight ? [mouseLight] : []), receiverLight] } : {}),
       ...(turboMode !== undefined ? { turboMode } : {}),
-      ...(status.buttonMappings ? { fixedButtons: ["Left"] } : {}),
+      ...(buttonMappings ? {
+        buttonMappings,
+        buttonOptions: this.getButtonOptions(),
+        defaultButtonMappings: { ...AM30_DEFAULT_BUTTON_MAPPINGS },
+        fixedButtons: ["Left"],
+      } : {}),
     };
   }
 }
