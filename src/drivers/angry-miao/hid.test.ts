@@ -2,20 +2,26 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  CMD,
-  OPT0_DEBOUNCE,
-  OPT0_FLAGS,
-  OPT0_REPORT_RATE,
-  OPT0_SLEEP_24G,
-} from "@openmouse/protocol/gearhub";
-import {
+  AM30_CMD,
   AM30_GET_USB_VERSION,
+  AM30_OPT0_DEBOUNCE as OPT0_DEBOUNCE,
   AM30_OPT0_DEBOUNCE_24G as OPT0_DEBOUNCE_24G,
   AM30_OPT0_DEBOUNCE_BT as OPT0_DEBOUNCE_BT,
+  AM30_OPT0_FLAGS as OPT0_FLAGS,
+  AM30_OPT0_REPORT_RATE as OPT0_REPORT_RATE,
+  AM30_OPT0_SLEEP_24G as OPT0_SLEEP_24G,
 } from "@openmouse/protocol/angry-miao";
 import { FantechHidClient } from "../fantech/hid.ts";
 import { GearHubHidClient } from "../gearhub/hid.ts";
 import { AngryMiaoHidClient } from "./hid.ts";
+
+/** The block names the captures were recorded under (`usbVersion` is the `8F` device id read). */
+const CMD = {
+  ...AM30_CMD,
+  GET_USB_VERSION: AM30_CMD.GET_DEVICE_ID,
+  GET_OPTIONPARAM0: AM30_CMD.GET_OPTIONS,
+  SET_OPTIONPARAM0: AM30_CMD.SET_OPTIONS,
+} as const;
 
 const WIRED = { vendorId: 0x3151, productId: 0x402a };
 const RECEIVER = { vendorId: 0x3151, productId: 0x5007 };
