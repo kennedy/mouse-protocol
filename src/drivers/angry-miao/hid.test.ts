@@ -41,7 +41,7 @@ function fakeDevice(options: {
     if (bytes) out.set(bytes.slice(0, 64));
     return out;
   };
-  // Ready to read, receiver battery 0x64, mouse online, ready to send.
+  // Ready to read, spare battery in the receiver dock 0x64, mouse online, ready to send.
   const status = report([1, 0, 0x64, 1, 0, 1]);
   let pending: number[] | null = null;
   let last = status;
