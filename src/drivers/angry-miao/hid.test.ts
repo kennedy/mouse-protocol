@@ -78,7 +78,58 @@ function fakeDevice(options: {
   return { device: device as unknown as HIDDevice, sent };
 }
 
+/** The mouse on Bluetooth (3151:402C), answering report 6 from the Bluetooth capture; other commands read zeros. */
+function fakeBluetooth() {
+  const { replies } = capture("bluetooth-reads.json") as { replies: Record<string, { request: string; reply: string }> };
+  const byCommand = new Map(Object.values(replies).map(({ request, reply }) => [request.slice(0, 4), reply]));
+  const listeners = new Set<(event: unknown) => void>();
+  const sent: Uint8Array[] = [];
+  const device = {
+    vendorId: 0x3151,
+    productId: 0x402c,
+    productName: "AM INFINITY BT MOUSE",
+    opened: true,
+    collections: [{ usagePage: 0xff55, usage: 0x0202, children: [] }],
+    open: async () => {},
+    close: async () => {},
+    addEventListener: (_type: string, listener: (event: unknown) => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: (event: unknown) => void) => listeners.delete(listener),
+    sendReport: async (_id: number, data: Uint8Array) => {
+      sent.push(new Uint8Array(data));
+      const key = Buffer.from(data.subarray(0, 2)).toString("hex");
+      const hex = byCommand.get(key) ?? (data[0] === 0x55 ? key : null);
+      if (hex === null || data[1] === CMD.SET_OPTIONPARAM0) return;
+      const out = new Uint8Array(65);
+      out.set(Buffer.from(hex, "hex"));
+      queueMicrotask(() => listeners.forEach((listener) => listener({ reportId: 6, data: new DataView(out.buffer) })));
+    },
+    sendFeatureReport: async () => { throw new Error("Bluetooth has no feature reports."); },
+  };
+  return { device: device as unknown as HIDDevice, sent };
+}
+
 describe("AngryMiaoHidClient", () => {
+  it("reads and writes over Bluetooth in report 6, as captured", async () => {
+    const { device, sent } = fakeBluetooth();
+    assert.equal(AngryMiaoHidClient.isSupported(device), true);
+    const client = new AngryMiaoHidClient(device);
+    const status = await client.readStatus();
+    assert.equal(status.name, "Angry Miao Infinity .100");
+    assert.deepEqual([status.connectionType, status.connectionDetail], ["Wireless", "Bluetooth"]);
+    assert.equal(status.batteryPercent, 78, "D6 reads zeros here, so the 77 battery request answers");
+    assert.deepEqual(status.dpiStages, [400, 800, 1200, 1600, 3200, 6400, 10000, 30000]);
+    assert.equal(status.pollingRateHz, 8000);
+    assert.equal(status.sleepTimeout, 600, "the Bluetooth timer, bytes 40-41");
+    assert.equal(status.debounceMs, 10);
+    assert.deepEqual(status.firmware, ["Mouse SoC 0x0318", "PixArt PAW3950"]);
+    assert.equal(sent.some((report) => report[1] === AM30_GET_USB_VERSION), false, "AD is a cable read");
+
+    await client.setSleepTimeout(300);
+    const write = sent.at(-1)!;
+    assert.deepEqual([write[0], write[1]], [0x55, CMD.SET_OPTIONPARAM0]);
+    assert.deepEqual([...write.subarray(1 + 40, 1 + 46)], [0x2c, 0x01, 0x2c, 0x01, 0x3c, 0x00], "only the Bluetooth timer changes");
+  });
+
   it("claims its cable and receiver by product id and name, which the shared driver and Fantech leave alone", () => {
     for (const ids of [WIRED, RECEIVER]) {
       const { device } = fakeDevice({ ids });

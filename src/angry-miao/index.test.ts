@@ -33,7 +33,8 @@ it("names the Infinity from its device id and claims its cable and receiver prod
   assert.equal(profile?.buttons?.find((button) => button.name === "Forward")?.slot, 3);
   assert.equal(profile?.buttons?.some((button) => button.name === "DPI"), false);
   assert.equal(ANGRY_MIAO_PRODUCTS.get(0x402a)?.transport, "direct");
-  assert.deepEqual(ANGRY_MIAO_PRODUCTS.get(0x5007), { transport: "dongle", relayLength: 0x40 });
+  assert.deepEqual(ANGRY_MIAO_PRODUCTS.get(0x5007), { transport: "dongle", usagePage: 0xffff, usage: 0x02 });
+  assert.deepEqual(ANGRY_MIAO_PRODUCTS.get(0x402c), { transport: "bluetooth", usagePage: 0xff55, usage: 0x0202 });
 });
 
 it("decodes the battery read with its charge state", () => {

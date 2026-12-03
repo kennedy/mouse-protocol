@@ -11,11 +11,30 @@
 
 /** Yichip's vendor id. Other brands ship on it, so it never identifies this mouse alone. */
 export const ANGRY_MIAO_VENDOR_ID = 0x3151;
+/** Product names: cable "Angry Miao Infinity", receiver "AM INFINITY 8K MOUSE", Bluetooth "AM INFINITY BT MOUSE". */
+export const ANGRY_MIAO_PRODUCT_NAME = /angry\s*miao|\bAM\s+INFINITY\b/i;
 /** One unnumbered 64-byte feature report on usage page 0xFFFF, usage 0x02. */
 export const AM30_REPORT_ID = 0;
 export const AM30_REPORT_SIZE = 64;
 export const AM30_USAGE_PAGE = 0xffff;
 export const AM30_USAGE = 0x02;
+
+/** Bluetooth: the same commands go out and come back as report 6 on 0xFF55:0x0202, after a `55` byte. */
+export const AM30_BT_USAGE_PAGE = 0xff55;
+export const AM30_BT_USAGE = 0x0202;
+export const AM30_BT_REPORT_ID = 6;
+export const AM30_BT_REPORT_SIZE = 65;
+export const AM30_BT_ENVELOPE = 0x55;
+/** `77` asks for the battery (byte 1, percent); a reply of `88` means the mouse is asleep. */
+export const AM30_BT_BATTERY = 0x77;
+export const AM30_BT_SLEEPING = 0x88;
+
+export function am30BluetoothPacket(encoded: Uint8Array): Uint8Array<ArrayBuffer> {
+  const packet = new Uint8Array(AM30_BT_REPORT_SIZE);
+  packet[0] = AM30_BT_ENVELOPE;
+  packet.set(encoded.subarray(0, AM30_BT_REPORT_SIZE - 1), 1);
+  return packet;
+}
 
 /** Mouse commands. Blocks are read whole and written back whole. */
 export const AM30_CMD = {
@@ -358,12 +377,15 @@ export const ANGRY_MIAO_PROFILES: ReadonlyMap<number, AngryMiaoProfile> = new Ma
 ]);
 
 export interface AngryMiaoTransport {
-  transport: "direct" | "dongle";
-  relayLength?: number;
+  transport: "direct" | "dongle" | "bluetooth";
+  /** The settings collection on this link. */
+  usagePage: number;
+  usage: number;
 }
 
-/** Transport by product id. The receiver relays every mouse command. */
+/** Transport by product id. The receiver relays every mouse command; Bluetooth wraps them in report 6. */
 export const ANGRY_MIAO_PRODUCTS: ReadonlyMap<number, AngryMiaoTransport> = new Map<number, AngryMiaoTransport>([
-  [0x402a, { transport: "direct" }],
-  [0x5007, { transport: "dongle", relayLength: AM30_RELAY_LENGTH }],
+  [0x402a, { transport: "direct", usagePage: AM30_USAGE_PAGE, usage: AM30_USAGE }],
+  [0x5007, { transport: "dongle", usagePage: AM30_USAGE_PAGE, usage: AM30_USAGE }],
+  [0x402c, { transport: "bluetooth", usagePage: AM30_BT_USAGE_PAGE, usage: AM30_BT_USAGE }],
 ]);

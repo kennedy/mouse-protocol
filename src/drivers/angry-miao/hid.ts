@@ -23,8 +23,14 @@ import {
   AM30_REPORT_SIZE,
   AM30_TARGET_MOUSE,
   AM30_TARGET_NONE,
-  AM30_USAGE,
-  AM30_USAGE_PAGE,
+  AM30_BT_BATTERY,
+  AM30_BT_ENVELOPE,
+  AM30_BT_REPORT_ID,
+  AM30_BT_REPORT_SIZE,
+  AM30_BT_SLEEPING,
+  AM30_OPT0_SLEEP_BT,
+  am30BluetoothPacket,
+  ANGRY_MIAO_PRODUCT_NAME,
   am30EncodeCommand,
   ANGRY_MIAO_VENDOR_ID,
   type Am30LiftOff,
@@ -85,9 +91,6 @@ const RECEIVER_EFFECTS: readonly MouseLightingMode[] = [
   "Static", "Breathing single", "Neon", "Wave", "Marquee", "Ring", "Buffer", "Chase",
 ];
 
-/** Cable "Angry Miao Infinity", receiver "AM INFINITY 8K MOUSE"; other brands reuse both product ids. */
-const ANGRY_MIAO_NAME = /angry\s*miao|\bAM\s+INFINITY\b/i;
-
 /**
  * Angry Miao Infinity .100 (AM30) on the Yichip protocol. This client owns its
  * whole stack: feature-report I/O, the receiver relay, the settings layout
@@ -122,14 +125,16 @@ export class AngryMiaoHidClient {
   }
 
   static isSupported(device: HIDDevice): boolean {
-    if (device.vendorId !== ANGRY_MIAO_VENDOR_ID || !ANGRY_MIAO_PRODUCTS.has(device.productId)) return false;
-    if (!ANGRY_MIAO_NAME.test(device.productName ?? "")) return false;
+    const entry = ANGRY_MIAO_PRODUCTS.get(device.productId);
+    if (device.vendorId !== ANGRY_MIAO_VENDOR_ID || !entry) return false;
+    // Other brands reuse these product ids, so the name has to be Angry Miao's too.
+    if (!ANGRY_MIAO_PRODUCT_NAME.test(device.productName ?? "")) return false;
     const hasControl = (collections: readonly HIDCollectionInfo[]): boolean =>
-      collections.some((c) => (c.usagePage === AM30_USAGE_PAGE && c.usage === AM30_USAGE) || hasControl(c.children ?? []));
+      collections.some((c) => (c.usagePage === entry.usagePage && c.usage === entry.usage) || hasControl(c.children ?? []));
     return hasControl(device.collections);
   }
 
-  get transport(): "dongle" | "direct" {
+  get transport(): "dongle" | "direct" | "bluetooth" {
     return this.transportEntry?.transport ?? "direct";
   }
 
@@ -228,6 +233,7 @@ export class AngryMiaoHidClient {
     const encoded = am30EncodeCommand(bytes);
     return this.enqueue(async () => {
       await this.open();
+      if (this.transport === "bluetooth") return this.exchangeBluetooth(encoded, bytes[0], echoes);
       if (this.transport === "direct") {
         await this.rawSend(encoded);
         await delay(10);
@@ -252,6 +258,11 @@ export class AngryMiaoHidClient {
     const encoded = am30EncodeCommand([...cmd]);
     return this.enqueue(async () => {
       await this.open();
+      if (this.transport === "bluetooth") {
+        await this.device.sendReport(AM30_BT_REPORT_ID, am30BluetoothPacket(encoded));
+        await delay(60);
+        return;
+      }
       if (this.transport === "direct") {
         await this.rawSend(encoded);
         await delay(10);
@@ -266,6 +277,63 @@ export class AngryMiaoHidClient {
 
   private get modelVerified(): boolean {
     return this.deviceId !== null && ANGRY_MIAO_PROFILES.has(this.deviceId);
+  }
+
+  /** Bluetooth replies arrive as input report 6; null from `decode` skips an unrelated report. */
+  private requestBluetooth<T>(request: Uint8Array<ArrayBuffer>, decode: (packet: Uint8Array) => T | null): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.device.removeEventListener("inputreport", onReport);
+      };
+      const onReport = (event: HIDInputReportEvent) => {
+        if (event.reportId !== AM30_BT_REPORT_ID) return;
+        const packet = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
+        if (packet.length !== AM30_BT_REPORT_SIZE) return;
+        try {
+          const result = decode(packet);
+          if (result === null) return;
+          cleanup();
+          resolve(result);
+        } catch (error) {
+          cleanup();
+          reject(error);
+        }
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error("The mouse did not answer over Bluetooth. Move it and try again."));
+      }, 2000);
+      this.device.addEventListener("inputreport", onReport);
+      this.device.sendReport(AM30_BT_REPORT_ID, request).catch((error) => {
+        cleanup();
+        reject(error);
+      });
+    });
+  }
+
+  private exchangeBluetooth(encoded: Uint8Array, cmd: number, echoes: boolean): Promise<Uint8Array> {
+    return this.requestBluetooth(am30BluetoothPacket(encoded), (packet) => {
+      if (packet[0] !== AM30_BT_ENVELOPE) return null;
+      const reply = packet.slice(1);
+      if (echoes && reply[0] !== cmd) return null;
+      return this.verifyReply(reply, cmd, echoes);
+    });
+  }
+
+  /** `77`: battery percent in byte 1. The mouse answers `88` while asleep. */
+  private bluetoothBattery(): Promise<number> {
+    return this.enqueue(async () => {
+      await this.open();
+      const request = new Uint8Array(AM30_BT_REPORT_SIZE);
+      request[0] = AM30_BT_BATTERY;
+      return this.requestBluetooth(request, (packet) => {
+        if (packet[0] === AM30_BT_SLEEPING) throw new Error("The mouse is asleep.");
+        if (packet[0] !== AM30_BT_BATTERY) return null;
+        if (packet[1] > 100) throw new Error("The mouse returned an invalid battery percentage.");
+        return packet[1];
+      });
+    });
   }
 
   // ── Reads ─────────────────────────────────────────────────────────────────
@@ -526,12 +594,17 @@ export class AngryMiaoHidClient {
     return [...AM30_SLEEP_OPTIONS];
   }
 
-  /** The vendor app edits each link's timer on its own; with no Bluetooth link here, that is the 2.4 GHz one. */
+  /** The vendor app edits each link's timer on its own, so only the current link's is written. */
   async setSleepTimeout(seconds: number): Promise<number> {
     const s = Math.max(0, Math.min(0xffff, Math.round(seconds)));
     const raw = s === 0 ? AM30_SLEEP_NEVER : s;
-    await this.patchOptionParam0({ [AM30_OPT0_SLEEP_24G]: raw & 0xff, [AM30_OPT0_SLEEP_24G + 1]: (raw >> 8) & 0xff });
+    const offset = this.sleepOffset;
+    await this.patchOptionParam0({ [offset]: raw & 0xff, [offset + 1]: (raw >> 8) & 0xff });
     return s;
+  }
+
+  private get sleepOffset(): number {
+    return this.transport === "bluetooth" ? AM30_OPT0_SLEEP_BT : AM30_OPT0_SLEEP_24G;
   }
 
   async setRippleControl(enabled: boolean): Promise<boolean> {
@@ -739,13 +812,16 @@ export class AngryMiaoHidClient {
     // F7 byte 2 mirrors the mouse battery through the receiver; D6 reads it from the mouse itself.
     let battery: ReturnType<typeof am30DecodeBattery> = { percent: null, state: "Unknown" };
     try { battery = am30DecodeBattery(await this.command([AM30_GET_BATTERY])); } catch { /* Optional. */ }
+    if (battery.percent === null && this.transport === "bluetooth") {
+      try { battery = { percent: await this.bluetoothBattery(), state: "Unknown" }; } catch { /* Optional. */ }
+    }
     let turboMode: boolean | undefined;
     try {
       turboMode = this.blastMode ?? (await this.command([AM30_GET_BLAST_MODE]))[1] === 1;
     } catch { /* Optional: the switch stays hidden. */ }
     let usbCode: number | null = null;
-    // On 2.4 GHz `AD` reads 0; the vendor app reads the receiver's versions there instead.
-    if (this.transport !== "dongle") {
+    // The vendor app reads `AD` on the cable only; through the receiver it reads 0.
+    if (this.transport === "direct") {
       try {
         const reply = await this.command([AM30_GET_USB_VERSION]);
         usbCode = reply[1] | (reply[2] << 8);
@@ -760,8 +836,8 @@ export class AngryMiaoHidClient {
       if (receiverStatus) spareBattery = am30DecodeSpareBattery(receiverStatus);
     }
     const mouseLight = opt0 ? this.mouseLight(opt0) : undefined;
-    const rawSleep = opt0 ? opt0[AM30_OPT0_SLEEP_24G] | (opt0[AM30_OPT0_SLEEP_24G + 1] << 8) : null;
-    const wireless = this.transport === "dongle";
+    const rawSleep = opt0 ? opt0[this.sleepOffset] | (opt0[this.sleepOffset + 1] << 8) : null;
+    const wireless = this.transport !== "direct";
 
     return {
       brand: model.brand,
@@ -792,7 +868,7 @@ export class AngryMiaoHidClient {
       pollingRateHz: (opt0 && AM30_RATE_DECODE[opt0[AM30_OPT0_REPORT_RATE]]) || 1000,
       supportedPollingRates: this.supportedPollingRates,
       connectionType: wireless ? "Wireless" : "Wired",
-      connectionDetail: wireless ? "2.4 GHz" : "USB",
+      connectionDetail: { bluetooth: "Bluetooth", dongle: "2.4 GHz", direct: "USB" }[this.transport],
       liftOffDistance: opt0 ? AM30_LIFT_OFF_LEVELS[opt0[AM30_OPT0_LIFT_OFF]] ?? AM30_LIFT_OFF_LEVELS[0] : null,
       angleSnapping: opt0 ? opt0[AM30_OPT0_ANGLE_SNAP] !== 0 : null,
       debounceMs: null,
