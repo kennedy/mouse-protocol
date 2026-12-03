@@ -410,7 +410,7 @@ export class AngryMiaoHidClient extends GearHubHidClient {
     ]));
     const count = this.dpiCount;
 
-    // On the receiver, GearHub's status battery byte is the spare battery charging in the dock; the mouse reports through D6.
+    // GearHub's status battery byte (F7 byte 2) can lag; the mouse reports its own through D6.
     let battery: ReturnType<typeof am30DecodeBattery> = { percent: null, state: "Unknown" };
     try { battery = am30DecodeBattery(await this.command([AM30_GET_BATTERY])); } catch { /* Optional. */ }
     let turboMode: boolean | undefined;

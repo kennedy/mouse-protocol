@@ -43,8 +43,9 @@ Through the receiver the vendor app uses the GearHub relay (`F6 05`, poll
 The receiver's catalog entry sets `relayLength: 0x40`, a GearHub transport
 option that turns that on; other GearHub receivers are unchanged. Relayed replies equal the cable reads
 byte for byte. The receiver has no battery of its own: it charges a spare,
-hot-swappable mouse battery, and `F7` byte 2 is that spare's charge. The
-battery in the mouse is `D6` byte 3.
+hot-swappable mouse battery. `F7` byte 10 is that spare's charge (1-100;
+the vendor app reads 100 as full, lower as charging, 0 as no battery). `F7`
+byte 2 mirrors the battery in the mouse, which is `D6` byte 3.
 
 ## Settings and model-specific layout
 
@@ -138,7 +139,7 @@ Commands are the request byte; writes have no reply and are verified with the ma
 | Mouse light | Done (hardware) | `D3` byte 60, RGB 54-59 | — |
 | Receiver light | Done (hardware) | `87`/`07`, `88`/`08` (above) | — |
 | Mouse battery and charge state | Done (hardware) | `D6` bytes 1-3 | — |
-| Spare battery in the receiver dock | Captured | `F7` byte 2 percent, byte 3 probably charging | Show as the spare battery once byte 3 is confirmed (kennedy/openmouse#8) |
+| Spare battery in the receiver dock | Captured (app code) | `F7` byte 10: 1-100 percent, 100 = full, lower = charging, 0 = none | Add a status field (kennedy/openmouse#8); check byte 10 with the spare removed |
 | Onboard profiles (2) | Done (hardware) | `85` byte 1 is read before `D0`, which takes the profile; `D3`/`D4`/`54` carry no profile byte. Switch: `05 <profile> 02`, confirm with `85`, then `62 00` as the vendor app sends. After a switch `D3` byte 8 follows the profile | Profile 2 read the same `D3`/`D4`/`D0` as profile 1 (apart from `D3` byte 8); change one setting on profile 2 to prove each profile stores its own |
 | Receiver pairing | Needs capture | — | Capture the app's pairing flow on the receiver |
 | Clear Bluetooth pairings | Captured (app code) | `61` | Only with Bluetooth support |
