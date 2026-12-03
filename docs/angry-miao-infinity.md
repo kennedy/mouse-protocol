@@ -118,7 +118,7 @@ Commands are the request byte; writes have no reply and are verified with the ma
 | Restore defaults (key mapping) | Done (hardware) | rewrite each slot that differs with the factory action | — |
 | Wheel up / down | Done (hardware) | slots 14 / 15: `01 00 F5 01` / `01 00 F5 FF` | — |
 | Keyboard keys and combinations | Captured (one key on hardware) | `00 <usage> 00 00`; one modifier `00 00 <mod> <key>`; two `00 <mod1> <mod2> <key>` | Needs a key picker in OpenMouse's remap card |
-| Media keys | Done (hardware) | `03 00 <usage> 00` (E9 vol+, EA vol-, E2 mute, CD play/pause) | Volume Up read back; the others are not sent yet |
+| Media keys | Done (hardware) | `03 00 <usage> 00` (E9 vol+, EA vol-, E2 mute, CD play/pause) | Volume Up read back; Volume Down on Back worked by hand; Mute and Play/Pause not sent yet |
 | Auto-click | Captured (app code) | `0B <key> <interval ms> <repeat>` | Add with a small form; test on hardware |
 | Macros | Needs capture | action `09 <mode> <index> 00`; storage via `16`, offsets `57` / `D7` | Capture creating, saving and deleting one macro |
 | DPI stage values, colours, active stage | Done (hardware) | `D4` read / `54` write, whole table | — |
